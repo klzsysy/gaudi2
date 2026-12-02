@@ -1,0 +1,385 @@
+{
+  "date": "2026-11-22",
+  "status": "accepted_committed",
+  "deployment": {
+    "host": "<SSH_USER>@<COMFYUI_HOST>",
+    "checkout": "<SERVER_HOME>/ComfyUI-Gaudi",
+    "service_url": "http://<COMFYUI_HOST>:8189",
+    "service_pid": 53263,
+    "baseline_commit": "33cf2d550b9f42cb403b06e70a083958572574ea",
+    "staged_id": "33cf2d55+staged.3c5631fbe02d",
+    "staged_tree": "32ecc4f9b66cc004f8215af0db8be49583f022e6",
+    "accepted_commit": "f0a3235c06440e810d558f17fdbdcbec6d44d111",
+    "backup_dir": "<SERVER_HOME>/gaudi2/comfyui-hpu/deploy-moss-fp8-dit-2026-11-22/baseline-backup",
+    "file_hashes_sha256": {
+      "comfy/ldm/modules/hpu_attention.py": "2d967355af869927197861ff3f9dea16b2abe8cd6eef8adbfa69ef82d1e41425",
+      "comfy/ldm/moss_image/hpu.py": "54501492e6221ef5dcb202da7452a06b0b65cd5e5a49e981242847c936251f31",
+      "comfy/ldm/moss_image/model.py": "a803c7b2cd82ff0983a205412ca78905be982a777abeb50c1111054f270829dd",
+      "comfy/ops.py": "2107afdeb4ce8dca7fb18fc57d7802e47c32ed8b5326a402142dedf4f7d1068a",
+      "comfy/text_encoders/hpu_qwen35_tpc/__init__.py": "c7f4c460073cf744247520888d9ec7aeb7ac245f0e9ee22d7939e6405a39d256",
+      "comfy/text_encoders/hpu_qwen35_tpc/bridge.cpp": "f3342b62134dc6b09268a88ae513f7f127b83c966485aac7d541529767ff7033",
+      "comfy/text_encoders/hpu_qwen35_tpc/glue.cpp": "46cc48bc1ebfd65e92ed944fcd141353222b91ea00133254bc3cdf7f466e4402",
+      "comfy/text_encoders/hpu_qwen35_tpc/moss_qkv_prep.c": "9bbda224585e7a8d9ced3628d453daa543c877514e44e46ad7315500eadebc54",
+      "comfy/text_encoders/hpu_qwen35_tpc/moss_situ_quant.c": "57a9d4f1473d13f43d3e4fa7bd491ff30fea5fbe76cdb3c582c2294805fe8b16",
+      "comfy/text_encoders/hpu_qwen35_tpc/params.h": "e6b731048392a70b417560d8940e72ed42412004da320d76f17aeebee69e1cac",
+      "scripts/gaudi/build_qwen35_tpc.py": "56b0d9746a7599a1bb67ef3de42671a4405e7c9cc7cba0515208ea53abc74729",
+      "tests-unit/comfy_test/hpu_moss_attention_test.py": "777e38b81dbb2e404f791616f522e2ebd4d7389204274d0c649c7c079fa54efd",
+      "tests-unit/comfy_test/hpu_moss_block_test.py": "200b1068528d258dd6dc0c68ccb6f99e62cad8b67c9c10628f2d1d060c4a072e"
+    },
+    "binary_hashes_sha256": {
+      "build/hpu/libcomfy_qwen35_tpc.so": "699861d395adc6b25d980949997a01bf39aff9193ff2160ff2661d5200c3ec05",
+      "build/hpu/comfy_qwen35_tpc_bridge.so": "0a6ecbb3cb0c6f3a724965ecd1b7e0d541d8f54d6ed4a15b252b47f700d2a2f4"
+    },
+    "verified_file_match": "13/13"
+  },
+  "workload": {
+    "workflow_file": "user/default/workflows/moss/fp8-15setp-image_moss_image_t2i.json",
+    "unet": "Moody-Moss-Mix-V5.5_00001__clean-fp8.safetensors",
+    "resolution": "1088x1936",
+    "steps": 15,
+    "cfg": 3.0,
+    "sampler": "er_sde",
+    "scheduler": "simple",
+    "seed": 59084826382875,
+    "N_pos": 8506,
+    "N_neg": 8629
+  },
+  "optimizations": [
+    {
+      "id": "opt1_rmw_fp8_1b_sram_attention",
+      "title": "128-aligned Synapse RMW 1B 16 MiB SRAM FP8 attention",
+      "files": [
+        "comfy/ldm/modules/hpu_attention.py",
+        "comfy/ldm/moss_image/model.py"
+      ],
+      "details": "Double-slot 16 MiB RMW SRAM BF16 QK -> SOFTMAX_HF8_1B -> FP8 AV pipeline (workspace=256B) with algebraic 128-key sentinel padding (qk_dim=192 when N%128!=0, col 128=+1 in Q, 0 in real K, -8192 in pad K) and 32-entry LRU plan cache."
+    },
+    {
+      "id": "opt2_zero_graph_breaks_fused_situ",
+      "title": "Eliminate 5 TorchDynamo graph breaks + HPUFP8E4M3Layout linear_input_act fast path",
+      "files": [
+        "comfy/ops.py",
+        "comfy/ldm/moss_image/model.py"
+      ],
+      "details": "Added direct HPUFP8E4M3Layout fast path in comfy.ops.linear_input_act (fused moss_situ_quant + fp8_gemm_v2 or clean eager fallback) bypassing _try_quantized_linear_input_act graph breaks; both compiled Block stages achieve 1 graph / 0 graph breaks."
+    },
+    {
+      "id": "opt3_gaudi2_tpc_c_kernels",
+      "title": "24-core Gaudi2 TPC-C kernels: moss_situ_quant & moss_qkv_prep",
+      "files": [
+        "comfy/text_encoders/hpu_qwen35_tpc/moss_situ_quant.c",
+        "comfy/text_encoders/hpu_qwen35_tpc/moss_qkv_prep.c",
+        "comfy/text_encoders/hpu_qwen35_tpc/params.h",
+        "comfy/text_encoders/hpu_qwen35_tpc/glue.cpp",
+        "comfy/text_encoders/hpu_qwen35_tpc/bridge.cpp",
+        "comfy/text_encoders/hpu_qwen35_tpc/__init__.py",
+        "scripts/gaudi/build_qwen35_tpc.py",
+        "comfy/ldm/moss_image/hpu.py",
+        "comfy/ldm/moss_image/model.py"
+      ],
+      "details": "15-kernel TPC-C library (13 Qwen + 2 MOSS). moss_situ_quant uses exact 2-tanh identity 50*t*(1+t)^2/(1+t^2)*tanh(h/25) with 4-FMA NR and 64-row blocks. moss_qkv_prep fuses QKV split + FP32 Q/K RMSNorm + blockwise split-half RoPE + 128^-0.25 scale + HND transpose + 128-key sentinel pad + per-head V FP8 quant on 24 cores. Compiled PyTorch hnd_quant and adaln_quant retained after microbenchmarks proved them faster than custom TPC-C."
+    }
+  ],
+  "live_8189_http_ab": {
+    "baseline": {
+      "cold_s": 59.375,
+      "warm_s": 18.832,
+      "seed": 59084826382875
+    },
+    "optimized": {
+      "cold_s": 40.007,
+      "warm_exact_s": 15.065,
+      "warm_samples_s": [
+        15.065,
+        14.797,
+        14.785
+      ],
+      "warm_median_s": 14.797,
+      "seed": 59084826382875,
+      "ab_image_metrics": {
+        "shape": [
+          1936,
+          1088,
+          3
+        ],
+        "rgb_mae": 16.4978,
+        "rgb_rmse": 31.2834,
+        "rgb_max_abs_diff": 253.0,
+        "psnr_db": 18.22,
+        "cosine_sim": 0.964152,
+        "baseline_mean_std": [
+          98.86,
+          63.32
+        ],
+        "optimized_mean_std": [
+          99.16,
+          61.67
+        ]
+      },
+      "multi_shape": {
+        "1024x1024_6steps": {
+          "wall_s": 4.111,
+          "shape": [
+            1024,
+            1024,
+            3
+          ],
+          "mean": 104.84,
+          "std": 64.23
+        },
+        "512x512_6steps": {
+          "wall_s": 3.881,
+          "shape": [
+            512,
+            512,
+            3
+          ],
+          "mean": 104.44,
+          "std": 60.98
+        }
+      },
+      "free_reload": {
+        "http_status": 200,
+        "mem_before_free": "28058, 84, 49",
+        "mem_after_free": "24365, 86, 48",
+        "mem_after_reload": "28004, 82, 47",
+        "reload_4steps_s": 31.865
+      },
+      "log_interesting_count": 1,
+      "log_interesting_sample": [
+        "/opt/gaudi-install/venv-1.24.2-481-ubuntu2204/lib/python3.10/site-packages/habana_frameworks/torch/dynamo/compile_backend/recipe_compiler.py:78: FutureWarning: var_to_val is deprecated, use backed_var_to_val instead"
+      ]
+    },
+    "cold_delta_s": -19.368,
+    "cold_delta_pct": -32.62,
+    "warm_median_delta_s": -4.035,
+    "warm_median_delta_pct": -21.43
+  },
+  "calibrated_hardware_comparison": {
+    "baseline_rollup_15_steps": {
+      "dit_warm_15_steps_s": 17.1771,
+      "dit_s_per_step": 1.1451,
+      "fwd30_standalone_sum_s": 17.108,
+      "cfg_sampler_prep_overhead_s": 0.0691,
+      "total_hbm_15_steps_TB": 18.377,
+      "bf16_qk_scores_15_steps_TB": 9.551,
+      "sustained_hbm_TBps_15_steps": 1.0698,
+      "sustained_hbm_util_pct_245": 43.67,
+      "total_logical_PFLOP_15_steps": 3.582,
+      "mme_lower_bound_15_steps_s": 4.799,
+      "mme_lower_bound_all_fp8_15_steps_s": 4.141,
+      "mme_weighted_util_15_steps_pct": 27.94,
+      "mme_all_fp8_util_15_steps_pct": 24.11
+    },
+    "optimized_rollup_15_steps": {
+      "dit_warm_15_steps_s": 13.4513,
+      "dit_s_per_step": 0.8968,
+      "fwd30_standalone_sum_s": 13.3848,
+      "cfg_sampler_prep_overhead_s": 0.0665,
+      "total_hbm_15_steps_TB": 10.813,
+      "bf16_qk_scores_15_steps_TB": 9.551,
+      "sustained_hbm_TBps_15_steps": 0.8038,
+      "sustained_hbm_util_pct_245": 32.81,
+      "total_logical_PFLOP_15_steps": 3.582,
+      "mme_lower_bound_15_steps_s": 4.799,
+      "mme_lower_bound_all_fp8_15_steps_s": 4.141,
+      "mme_weighted_util_15_steps_pct": 35.68,
+      "mme_all_fp8_util_15_steps_pct": 30.78
+    },
+    "baseline_memory_gib": {
+      "InUse": 6.556,
+      "MaxInUse": 31.96,
+      "Limit": 94.624
+    },
+    "optimized_memory_gib": {
+      "InUse": 6.472,
+      "MaxInUse": 20.852,
+      "Limit": 94.624
+    },
+    "baseline_telemetry": {
+      "samples": 86,
+      "power_mean_w": 352.81,
+      "power_median_w": 358.0,
+      "power_max_w": 375.0,
+      "temp_mean_c": 51.2,
+      "temp_max_c": 52.0,
+      "aip_util_mean_pct": 58.06,
+      "aip_util_max_pct": 62.0,
+      "clock_min_mhz": 1650.0,
+      "clock_max_mhz": 1650.0,
+      "mem_used_max_mib": 32977.0
+    },
+    "optimized_telemetry": {
+      "samples": 68,
+      "power_mean_w": 365.97,
+      "power_median_w": 376.0,
+      "power_max_w": 386.0,
+      "temp_mean_c": 50.2,
+      "temp_max_c": 51.0,
+      "aip_util_mean_pct": 61.13,
+      "aip_util_max_pct": 64.0,
+      "clock_min_mhz": 1650.0,
+      "clock_max_mhz": 1650.0,
+      "mem_used_max_mib": 16926.0
+    },
+    "forward_pos_delta": {
+      "plain_ms": [
+        572.853,
+        450.337
+      ],
+      "hbm_read_GB": [
+        290.652,
+        288.199
+      ],
+      "hbm_write_GB": [
+        326.329,
+        70.46
+      ],
+      "hbm_total_GB": [
+        616.98,
+        358.659
+      ],
+      "mme_weighted_util_pct": [
+        27.64,
+        35.16
+      ],
+      "achieved_TFLOPS": [
+        206.46,
+        262.62
+      ],
+      "mme_tpc_overlap_ms": [
+        101.718,
+        185.834
+      ],
+      "edma_ms": [
+        45.851,
+        7.957
+      ],
+      "profiler_slowdown_pct": 0.244
+    },
+    "forward_neg_delta": {
+      "plain_ms": [
+        567.682,
+        441.983
+      ],
+      "hbm_read_GB": [
+        285.294,
+        292.875
+      ],
+      "hbm_write_GB": [
+        322.832,
+        69.319
+      ],
+      "hbm_total_GB": [
+        608.126,
+        362.194
+      ],
+      "mme_weighted_util_pct": [
+        28.47,
+        36.56
+      ],
+      "achieved_TFLOPS": [
+        212.31,
+        272.69
+      ],
+      "mme_tpc_overlap_ms": [
+        111.435,
+        190.113
+      ],
+      "edma_ms": [
+        47.922,
+        4.437
+      ],
+      "profiler_slowdown_pct": -0.093
+    },
+    "block_bench_opt": {
+      "N_pos": 8506,
+      "padded_N_pos": 9216,
+      "full_block_ms": 11.112,
+      "full_block_x42_ms": 466.701,
+      "split_stages": {
+        "pre_attn_ms": 2.042,
+        "pre_attn_x42_ms": 85.75,
+        "rmw_attn_ms": 4.683,
+        "rmw_attn_x42_ms": 196.69,
+        "post_attn_ffn_ms": 5.253,
+        "post_attn_ffn_x42_ms": 220.64,
+        "sum_stages_ms": 11.978,
+        "sum_stages_x42_ms": 503.07
+      },
+      "attn_mod_ms": 0.0,
+      "attn_mod_x42_ms": 0.0,
+      "ffn_mod_ms": 4.054,
+      "ffn_mod_x42_ms": 170.285,
+      "isolated_ops_ms": {
+        "fp8_qkv_ms": 0.9242,
+        "fp8_qkv_TFLOPS": 521.1,
+        "fp8_o_ms": 0.4837,
+        "fp8_o_TFLOPS": 331.9,
+        "fp8_ffn_up_gate_ms": 1.7246,
+        "fp8_ffn_up_gate_TFLOPS": 496.5,
+        "fp8_ffn_down_ms": 0.9684,
+        "fp8_ffn_down_TFLOPS": 442.1,
+        "situ_plus_down_ms": 1.8549,
+        "situ_plus_down_x42_ms": 77.91,
+        "situ_ms": 1.3044,
+        "situ_x42_ms": 54.78,
+        "qk_norm_rope_ms": 1.2588,
+        "qk_norm_rope_x42_ms": 52.87,
+        "attn_core_24h_ms": 4.683,
+        "attn_core_24h_x42_ms": 196.69,
+        "head1_qk_bmm_ms": 0.4136,
+        "head1_qk_bmm_x24_ms": 9.926,
+        "head1_qk_bmm_TFLOPS": 48.5,
+        "head1_softmax_fp8_ms": 0.36,
+        "head1_softmax_fp8_x24_ms": 8.64,
+        "head1_av_fp8_ms": 0.2734,
+        "head1_av_fp8_x24_ms": 6.562,
+        "head1_av_fp8_TFLOPS": 73.4
+      },
+      "dynamo_explain": {
+        "pre_attn": {
+          "graph_count": 1,
+          "graph_break_count": 0,
+          "break_reasons": []
+        },
+        "post_attn_ffn": {
+          "graph_count": 1,
+          "graph_break_count": 0,
+          "break_reasons": []
+        }
+      }
+    }
+  },
+  "accuracy_attribution_42_layers": {
+    "full_opt_vs_baseline_legacy_rrmse_pct": 6.7152,
+    "full_opt_vs_rmw_no_tpc_rrmse_pct": 6.9181,
+    "rmw_no_tpc_vs_baseline_legacy_rrmse_pct": 6.6876,
+    "full_opt_vs_bf16_sdpa_rrmse_pct": 6.5656,
+    "baseline_legacy_vs_bf16_sdpa_rrmse_pct": 6.464,
+    "full_opt_vs_baseline_maxabs": 1.4629,
+    "full_opt_vs_rmw_no_tpc_maxabs": 2.2793
+  },
+  "automated_tests": {
+    "smoke": "PASS (scripts.gaudi.smoke)",
+    "tpc_build_check": "PASS (init-hpu.sh --skip-deps --rebuild-tpc && build_qwen35_tpc.py --check)",
+    "pytest_suites": [
+      "tests-unit/comfy_test/hpu_moss_attention_test.py",
+      "tests-unit/comfy_test/hpu_moss_block_test.py",
+      "tests-unit/comfy_test/hpu_moss_native_ops_test.py",
+      "tests-unit/comfy_test/hpu_moss_preparation_test.py",
+      "tests-unit/comfy_test/hpu_fp8_linear_test.py",
+      "tests-unit/comfy_test/hpu_quant_test.py",
+      "tests-unit/comfy_test/hpu_rope_test.py",
+      "tests-unit/comfy_test/hpu_fast_attention_test.py",
+      "tests-unit/comfy_test/hpu_qwen21_block_test.py",
+      "tests-unit/comfy_test/hpu_qwen_mtp_test.py"
+    ],
+    "pytest_result": "258 passed, 0 failed (230.34s)"
+  },
+  "raw_server_dirs": {
+    "baseline_audit": "<SERVER_HOME>/gaudi2/comfyui-hpu/audit-moss-fp8-dit-2026-11-22",
+    "optimized_audit": "<SERVER_HOME>/gaudi2/comfyui-hpu/audit-moss-fp8-dit-opt-2026-11-22",
+    "deploy_dir": "<SERVER_HOME>/gaudi2/comfyui-hpu/deploy-moss-fp8-dit-2026-11-22"
+  }
+}

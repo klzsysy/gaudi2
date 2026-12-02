@@ -1,0 +1,1287 @@
+{
+  "model_info": {
+    "load_seconds": 7.983,
+    "num_layers": 42,
+    "dim": 3072,
+    "ffn_dim": 8192,
+    "num_heads": 24,
+    "fused_qkv": true,
+    "hpu_fp8": true,
+    "hpu_fp8_attention": true,
+    "dtype": "torch.bfloat16",
+    "img_H": 121,
+    "img_W": 68,
+    "img_tokens": 8228,
+    "pos_text_len": 278,
+    "neg_text_len": 401,
+    "N_pos": 8506,
+    "N_neg": 8629,
+    "padded_N_pos": 9216,
+    "padded_N_neg": 9216
+  },
+  "observed_forwards": [
+    {
+      "call_idx": 1,
+      "tag": "pos",
+      "x_shape": [
+        1,
+        128,
+        121,
+        68
+      ],
+      "x_dtype": "torch.bfloat16",
+      "context_shape": [
+        1,
+        278,
+        4096
+      ],
+      "has_prepared_context": true,
+      "has_prepared_rope": true,
+      "prepared_rope_blockwise": true,
+      "transformer_options_keys": [
+        "callbacks",
+        "cond_or_uncond",
+        "prefetch_dynamic_vbars",
+        "sample_sigmas",
+        "sigmas",
+        "uuids",
+        "wrappers"
+      ]
+    },
+    {
+      "call_idx": 2,
+      "tag": "neg",
+      "x_shape": [
+        1,
+        128,
+        121,
+        68
+      ],
+      "x_dtype": "torch.bfloat16",
+      "context_shape": [
+        1,
+        401,
+        4096
+      ],
+      "has_prepared_context": true,
+      "has_prepared_rope": true,
+      "prepared_rope_blockwise": true,
+      "transformer_options_keys": [
+        "callbacks",
+        "cond_or_uncond",
+        "prefetch_dynamic_vbars",
+        "sample_sigmas",
+        "sigmas",
+        "uuids",
+        "wrappers"
+      ]
+    }
+  ],
+  "ksampler_runs": [
+    {
+      "label": "cold",
+      "total_seconds": 36.1386,
+      "s_per_step": 2.4092,
+      "forward_calls": 30,
+      "step_times_s": [
+        18.3347,
+        1.8553,
+        1.1698,
+        1.1436,
+        1.1506,
+        1.1378,
+        1.147,
+        1.1426,
+        1.1387,
+        1.149,
+        1.1369,
+        1.1423,
+        1.141,
+        1.1498,
+        1.1333
+      ],
+      "steady_step_median_s": 1.1431
+    },
+    {
+      "label": "warm-0",
+      "total_seconds": 17.4369,
+      "s_per_step": 1.1625,
+      "forward_calls": 30,
+      "step_times_s": [
+        0.3416,
+        1.1294,
+        1.141,
+        1.1565,
+        1.1414,
+        1.1551,
+        1.1286,
+        1.6918,
+        0.6,
+        1.1423,
+        1.1435,
+        1.1423,
+        1.1768,
+        1.1407,
+        1.146
+      ],
+      "steady_step_median_s": 1.1423
+    },
+    {
+      "label": "warm-1",
+      "total_seconds": 17.1771,
+      "s_per_step": 1.1451,
+      "forward_calls": 30,
+      "step_times_s": [
+        0.1151,
+        1.1542,
+        1.1554,
+        1.1299,
+        1.1587,
+        1.1409,
+        1.1398,
+        1.1433,
+        1.1317,
+        1.1476,
+        1.1419,
+        1.1373,
+        1.1428,
+        1.1408,
+        1.1433
+      ],
+      "steady_step_median_s": 1.1423
+    }
+  ],
+  "memory_stats_gib": {
+    "InUse": 6.556,
+    "MaxInUse": 31.96,
+    "Limit": 94.624
+  },
+  "telemetry": {
+    "samples": 86,
+    "power_mean_w": 352.81,
+    "power_median_w": 358.0,
+    "power_max_w": 375.0,
+    "temp_mean_c": 51.2,
+    "temp_max_c": 52.0,
+    "aip_util_mean_pct": 58.06,
+    "aip_util_max_pct": 62.0,
+    "clock_min_mhz": 1650.0,
+    "clock_max_mhz": 1650.0,
+    "mem_used_max_mib": 32977.0
+  },
+  "block_bench": {
+    "N_pos": 8506,
+    "padded_N_pos": 9216,
+    "full_block_ms": 14.52,
+    "full_block_x42_ms": 609.849,
+    "attn_mod_ms": 10.957,
+    "attn_mod_x42_ms": 460.207,
+    "ffn_mod_ms": 3.421,
+    "ffn_mod_x42_ms": 143.69,
+    "isolated_ops_ms": {
+      "fp8_qkv_ms": 1.0017,
+      "fp8_qkv_TFLOPS": 480.8,
+      "fp8_o_ms": 0.4377,
+      "fp8_o_TFLOPS": 366.8,
+      "fp8_ffn_up_gate_ms": 1.7298,
+      "fp8_ffn_up_gate_TFLOPS": 495.0,
+      "fp8_ffn_down_ms": 0.8942,
+      "fp8_ffn_down_TFLOPS": 478.8,
+      "situ_ms": 1.313,
+      "situ_x42_ms": 55.15,
+      "qk_norm_rope_ms": 1.1931,
+      "qk_norm_rope_x42_ms": 50.11,
+      "attn_core_24h_ms": 10.1357,
+      "attn_core_24h_x42_ms": 425.7,
+      "head1_qk_bmm_ms": 0.3671,
+      "head1_qk_bmm_x24_ms": 8.81,
+      "head1_qk_bmm_TFLOPS": 54.7,
+      "head1_softmax_fp8_ms": 0.3433,
+      "head1_softmax_fp8_x24_ms": 8.239,
+      "head1_av_fp8_ms": 0.2701,
+      "head1_av_fp8_x24_ms": 6.482,
+      "head1_av_fp8_TFLOPS": 74.3
+    },
+    "dynamo_explain": {
+      "graph_count": 6,
+      "graph_break_count": 5,
+      "break_reasons": [
+        "GraphCompileReason(reason=\"torch.* op returned non-Tensor\\n  Explanation: torch.* ops that return a non-Tensor cannot be traced into the Dynamo FX graph output\\n\\n\\n  Developer debug context: example_value type: NotImplementedType; op: call_method; target: linear_input_act\\n\\n For more details about this graph break, please visit: https://meta-pytorch.github.io/compile-graph-break-site/gb/gb0208.html\\n\\n*** While handling this graph break, another graph break occurred: ***\\n\\nGraph break under GenericContextWrappingVariable\\n  Explanation: Attempted to graph break in an active context manager(s) that doesn't support graph breaking.\\n  Hint: Move the offending context manager(s) to outside the compiled region.\\n  Hint: This graph break may have been caused by an earlier graph break. Resolving the earlier graph break may resolve this one.\\n\\n  Developer debug context: Active generic context managers: [GenericContextWrappingVariable(_GeneratorContextManager)]\\n\\n For more details about this graph break, please visit: https://meta-pytorch.github.io/compile-graph-break-site/gb/gb0066.html\\n\\n*** While handling this graph break, another graph break occurred: ***\\n\\nGraph break under GenericContextWrappingVariable\\n  Explanation: Attempted to graph break in an active context manager(s) that doesn't support graph breaking.\\n  Hint: Move the offending context manager(s) to outside the compiled region.\\n  Hint: This graph break may have been caused by an earlier graph break. Resolving the earlier graph break may resolve this one.\\n\\n  Developer debug context: Active generic context managers: [GenericContextWrappingVariable(CastBiasWeightContext)]\\n\\n For more details about this graph break, please visit: https://meta-pytorch.github.io/compile-graph-break-site/gb/gb0066.html\", user_stack=[<FrameSummary file <SERVER_HOME>/ComfyUI-Gaudi/comfy/ldm/moss_image/model.py, line 203 in _forward_fused>, <FrameSummary file <SERVER_HOME>/ComfyUI-Gaudi/comfy/ldm/moss_image/model.py, line 198 in _forward_ffn_modulated>, <FrameSummary file <SERVER_HOME>/ComfyUI-Gaudi/comfy/ldm/moss_image/model.py, line 191 in _forward_ffn>, <FrameSummary file <SERVER_HOME>/ComfyUI-Gaudi/comfy/ops.py, line 1190 in linear_input_act>, <FrameSummary file <SERVER_HOME>/ComfyUI-Gaudi/comfy/ops.py, line 1105 in _try_quantized_linear_input_act>], graph_break=True)",
+        "GraphCompileReason(reason=\"torch.* op returned non-Tensor\\n  Explanation: torch.* ops that return a non-Tensor cannot be traced into the Dynamo FX graph output\\n\\n\\n  Developer debug context: example_value type: NotImplementedType; op: call_method; target: linear_input_act\\n\\n For more details about this graph break, please visit: https://meta-pytorch.github.io/compile-graph-break-site/gb/gb0208.html\\n\\n*** While handling this graph break, another graph break occurred: ***\\n\\nGraph break under GenericContextWrappingVariable\\n  Explanation: Attempted to graph break in an active context manager(s) that doesn't support graph breaking.\\n  Hint: Move the offending context manager(s) to outside the compiled region.\\n  Hint: This graph break may have been caused by an earlier graph break. Resolving the earlier graph break may resolve this one.\\n\\n  Developer debug context: Active generic context managers: [GenericContextWrappingVariable(_GeneratorContextManager)]\\n\\n For more details about this graph break, please visit: https://meta-pytorch.github.io/compile-graph-break-site/gb/gb0066.html\\n\\n*** While handling this graph break, another graph break occurred: ***\\n\\nGraph break under GenericContextWrappingVariable\\n  Explanation: Attempted to graph break in an active context manager(s) that doesn't support graph breaking.\\n  Hint: Move the offending context manager(s) to outside the compiled region.\\n  Hint: This graph break may have been caused by an earlier graph break. Resolving the earlier graph break may resolve this one.\\n\\n  Developer debug context: Active generic context managers: [GenericContextWrappingVariable(CastBiasWeightContext)]\\n\\n For more details about this graph break, please visit: https://meta-pytorch.github.io/compile-graph-break-site/gb/gb0066.html\", user_stack=[<FrameSummary file <SERVER_HOME>/ComfyUI-Gaudi/comfy/ldm/moss_image/model.py, line 198 in _forward_ffn_modulated>, <FrameSummary file <SERVER_HOME>/ComfyUI-Gaudi/comfy/ldm/moss_image/model.py, line 191 in _forward_ffn>, <FrameSummary file <SERVER_HOME>/ComfyUI-Gaudi/comfy/ops.py, line 1190 in linear_input_act>, <FrameSummary file <SERVER_HOME>/ComfyUI-Gaudi/comfy/ops.py, line 1105 in _try_quantized_linear_input_act>], graph_break=True)",
+        "GraphCompileReason(reason=\"torch.* op returned non-Tensor\\n  Explanation: torch.* ops that return a non-Tensor cannot be traced into the Dynamo FX graph output\\n\\n\\n  Developer debug context: example_value type: NotImplementedType; op: call_method; target: linear_input_act\\n\\n For more details about this graph break, please visit: https://meta-pytorch.github.io/compile-graph-break-site/gb/gb0208.html\\n\\n*** While handling this graph break, another graph break occurred: ***\\n\\nGraph break under GenericContextWrappingVariable\\n  Explanation: Attempted to graph break in an active context manager(s) that doesn't support graph breaking.\\n  Hint: Move the offending context manager(s) to outside the compiled region.\\n  Hint: This graph break may have been caused by an earlier graph break. Resolving the earlier graph break may resolve this one.\\n\\n  Developer debug context: Active generic context managers: [GenericContextWrappingVariable(_GeneratorContextManager)]\\n\\n For more details about this graph break, please visit: https://meta-pytorch.github.io/compile-graph-break-site/gb/gb0066.html\\n\\n*** While handling this graph break, another graph break occurred: ***\\n\\nGraph break under GenericContextWrappingVariable\\n  Explanation: Attempted to graph break in an active context manager(s) that doesn't support graph breaking.\\n  Hint: Move the offending context manager(s) to outside the compiled region.\\n  Hint: This graph break may have been caused by an earlier graph break. Resolving the earlier graph break may resolve this one.\\n\\n  Developer debug context: Active generic context managers: [GenericContextWrappingVariable(CastBiasWeightContext)]\\n\\n For more details about this graph break, please visit: https://meta-pytorch.github.io/compile-graph-break-site/gb/gb0066.html\", user_stack=[<FrameSummary file <SERVER_HOME>/ComfyUI-Gaudi/comfy/ldm/moss_image/model.py, line 191 in _forward_ffn>, <FrameSummary file <SERVER_HOME>/ComfyUI-Gaudi/comfy/ops.py, line 1190 in linear_input_act>, <FrameSummary file <SERVER_HOME>/ComfyUI-Gaudi/comfy/ops.py, line 1105 in _try_quantized_linear_input_act>], graph_break=True)"
+      ]
+    }
+  },
+  "rollup_15_steps": {
+    "dit_warm_15_steps_s": 17.1771,
+    "dit_s_per_step": 1.1451,
+    "fwd30_standalone_sum_s": 17.108,
+    "cfg_sampler_prep_overhead_s": 0.0691,
+    "total_hbm_15_steps_TB": 18.377,
+    "bf16_qk_scores_15_steps_TB": 9.551,
+    "sustained_hbm_TBps_15_steps": 1.0698,
+    "sustained_hbm_util_pct_245": 43.67,
+    "total_logical_PFLOP_15_steps": 3.582,
+    "mme_lower_bound_15_steps_s": 4.799,
+    "mme_lower_bound_all_fp8_15_steps_s": 4.141,
+    "mme_weighted_util_15_steps_pct": 27.94,
+    "mme_all_fp8_util_15_steps_pct": 24.11
+  },
+  "forward_pos": {
+    "N": 8506,
+    "padded_N": 9216,
+    "padding_overhead_pct": 8.35,
+    "timing": {
+      "plain_standalone_ms": 572.853,
+      "plain_in_prof_proc_ms": 572.79,
+      "profiled_ms": 572.76,
+      "profiler_slowdown_pct": -0.005,
+      "device_span_ms": 570.577
+    },
+    "hbm_bmon": {
+      "ports_seen": 32,
+      "read_GB": 290.652,
+      "write_GB": 326.329,
+      "total_GB": 616.98,
+      "rounding_envelope_GB": 9.573,
+      "effective_TBps": 1.077,
+      "effective_TBps_upper_env": 1.0937,
+      "hbm_util_pct_245": 43.96,
+      "hbm_util_pct_215_practical": 50.09,
+      "hbm_time_lower_bound_ms_245": 251.829
+    },
+    "analytical_bytes_GB": {
+      "fp8_weights_read_GB": 4.756,
+      "bf16_qk_scores_write_GB": 158.037,
+      "bf16_qk_scores_rw_GB": 316.074,
+      "bf16_qk_scores_pct_of_measured_hbm": 51.23,
+      "fp8_probs_if_dram_rw_GB": 158.037,
+      "remaining_non_score_hbm_GB": 300.907
+    },
+    "compute_roofline": {
+      "fp8_linear_TFLOP": 80.928,
+      "bf16_qk_logical_TFLOP": 18.67,
+      "bf16_qk_actual_TFLOP": 20.229,
+      "fp8_av_logical_TFLOP": 18.67,
+      "fp8_av_actual_TFLOP": 20.229,
+      "total_logical_TFLOP": 118.268,
+      "total_actual_TFLOP": 121.385,
+      "achieved_total_TFLOPS_logical": 206.46,
+      "achieved_total_TFLOPS_actual": 211.9,
+      "mme_lower_bound_logical_ms": 158.361,
+      "mme_lower_bound_actual_ms": 163.77,
+      "mme_lower_bound_if_all_fp8_ms": 136.726,
+      "mme_weighted_util_logical_pct": 27.64,
+      "mme_weighted_util_actual_pct": 28.59,
+      "arithmetic_intensity_actual_flop_per_byte": 196.7,
+      "ridge_point_fp8_flop_per_byte": 353.1,
+      "ridge_point_bf16_flop_per_byte": 176.3
+    },
+    "engines_timeline": {
+      "span_ms": 570.577,
+      "compute_covered_ms": 561.229,
+      "compute_covered_pct": 98.36,
+      "uncovered_gap_ms": 9.348,
+      "uncovered_gap_pct": 1.64,
+      "mme_union_ms": 342.662,
+      "mme_active_pct": 60.06,
+      "tpc_union_ms": 317.729,
+      "tpc_active_pct": 55.69,
+      "edma_union_ms": 45.851,
+      "edma_active_pct": 8.04,
+      "mme_tpc_overlap_ms": 101.718,
+      "mme_only_ms": 240.944,
+      "tpc_only_ms": 216.011,
+      "edma_only_ms": 2.556,
+      "disjoint_ms": {
+        "MME": 227.721,
+        "TPC": 192.363,
+        "MME+TPC": 95.294,
+        "EDMA+TPC": 23.648,
+        "EDMA+MME": 13.223,
+        "IDLE_GAP": 9.348,
+        "EDMA+MME+TPC": 6.424,
+        "EDMA": 2.556
+      },
+      "recipe_count": 320,
+      "recipe_covered_ms": 570.065,
+      "inter_recipe_gap_ms": 0.512,
+      "unmatched_ends": 0,
+      "unmatched_starts": 0,
+      "excluded_hw_markers": 0
+    },
+    "categories": {
+      "edma": {
+        "events": 67460,
+        "union_ms": 45.851,
+        "pct_span": 8.04,
+        "exclusive_of_mme_ms": 26.205,
+        "overlap_with_mme_ms": 19.646
+      },
+      "mme_bf16_bmm_qk": {
+        "events": 24192,
+        "union_ms": 199.244,
+        "pct_span": 34.92,
+        "exclusive_of_mme_ms": 0.0,
+        "overlap_with_mme_ms": 199.244
+      },
+      "mme_fp8_gemm": {
+        "events": 39144,
+        "union_ms": 172.08,
+        "pct_span": 30.16,
+        "exclusive_of_mme_ms": 0.0,
+        "overlap_with_mme_ms": 172.08
+      },
+      "mme_other": {
+        "events": 24,
+        "union_ms": 0.089,
+        "pct_span": 0.02,
+        "exclusive_of_mme_ms": 0.0,
+        "overlap_with_mme_ms": 0.089
+      },
+      "pdma_other": {
+        "events": 1322,
+        "union_ms": 1.96,
+        "pct_span": 0.34,
+        "exclusive_of_mme_ms": 1.684,
+        "overlap_with_mme_ms": 0.276
+      },
+      "tpc_amax_scale": {
+        "events": 27283,
+        "union_ms": 3.368,
+        "pct_span": 0.59,
+        "exclusive_of_mme_ms": 0.124,
+        "overlap_with_mme_ms": 3.245
+      },
+      "tpc_fused_cluster": {
+        "events": 568680,
+        "union_ms": 138.098,
+        "pct_span": 24.2,
+        "exclusive_of_mme_ms": 121.893,
+        "overlap_with_mme_ms": 16.205
+      },
+      "tpc_layout_cast": {
+        "events": 190933,
+        "union_ms": 3.168,
+        "pct_span": 0.56,
+        "exclusive_of_mme_ms": 1.402,
+        "overlap_with_mme_ms": 1.765
+      },
+      "tpc_other": {
+        "events": 197070,
+        "union_ms": 3.946,
+        "pct_span": 0.69,
+        "exclusive_of_mme_ms": 1.794,
+        "overlap_with_mme_ms": 2.152
+      },
+      "tpc_residual_eltwise": {
+        "events": 36,
+        "union_ms": 0.053,
+        "pct_span": 0.01,
+        "exclusive_of_mme_ms": 0.053,
+        "overlap_with_mme_ms": 0.0
+      },
+      "tpc_softmax_fp8": {
+        "events": 217728,
+        "union_ms": 187.411,
+        "pct_span": 32.85,
+        "exclusive_of_mme_ms": 108.114,
+        "overlap_with_mme_ms": 79.297
+      }
+    },
+    "top_ops": [
+      {
+        "op": "MME:batch_gemm",
+        "sample": "bmm/batch_gemm/233_bundle_23/op_7_gemm",
+        "count": 24192,
+        "union_ms": 199.244,
+        "exclusive_of_mme_ms": 0.0,
+        "summed_ms": 1398.943
+      },
+      {
+        "op": "TPC:softmax_fwd_hf8",
+        "sample": "softmax_fp8/softmax_fwd_hf8/235_complex/softmax_fwd_hf8_0_bundle_25/op_2",
+        "count": 217728,
+        "union_ms": 187.411,
+        "exclusive_of_mme_ms": 108.114,
+        "summed_ms": 4261.517
+      },
+      {
+        "op": "MME:fp8_gemm_bf16",
+        "sample": "fp8_gemm_v2_1/fp8_gemm_bf16/237_complex/fp8_gemm_bf16_0/gemm_2_bundle_25/op_4",
+        "count": 36960,
+        "union_ms": 97.222,
+        "exclusive_of_mme_ms": 0.0,
+        "summed_ms": 391.23
+      },
+      {
+        "op": "MME:proj",
+        "sample": "L_self/proj/qkv/fp8_gemm_v2/fp8_gemm_bf16/60_complex/fp8_gemm_bf16_0/gemm_2_bundle_24/op_1",
+        "count": 2184,
+        "union_ms": 74.858,
+        "exclusive_of_mme_ms": 0.0,
+        "summed_ms": 325.419
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_0",
+        "sample": "fusedTPCNode_0_0",
+        "count": 9576,
+        "union_ms": 44.894,
+        "exclusive_of_mme_ms": 44.894,
+        "summed_ms": 1065.792
+      },
+      {
+        "op": "EDMA:63_memcpy_7002_internal",
+        "sample": "63_memcpy_7002_internal",
+        "count": 630,
+        "union_ms": 16.43,
+        "exclusive_of_mme_ms": 4.765,
+        "summed_ms": 79.689
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_2",
+        "sample": "fusedTPCNode_0_2",
+        "count": 12096,
+        "union_ms": 14.923,
+        "exclusive_of_mme_ms": 12.934,
+        "summed_ms": 326.5
+      },
+      {
+        "op": "EDMA:67_memcpy_7003_internal",
+        "sample": "67_memcpy_7003_internal",
+        "count": 630,
+        "union_ms": 11.717,
+        "exclusive_of_mme_ms": 11.717,
+        "summed_ms": 60.152
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_1",
+        "sample": "fusedTPCNode_0_1",
+        "count": 6048,
+        "union_ms": 10.615,
+        "exclusive_of_mme_ms": 10.615,
+        "summed_ms": 245.763
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_5",
+        "sample": "fusedTPCNode_0_5",
+        "count": 4032,
+        "union_ms": 7.297,
+        "exclusive_of_mme_ms": 7.297,
+        "summed_ms": 174.42
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_6",
+        "sample": "fusedTPCNode_0_6",
+        "count": 4032,
+        "union_ms": 7.262,
+        "exclusive_of_mme_ms": 7.262,
+        "summed_ms": 174.036
+      },
+      {
+        "op": "EDMA:slice",
+        "sample": "select_1/slice/77/slice_optimization_63/transpose",
+        "count": 14280,
+        "union_ms": 7.183,
+        "exclusive_of_mme_ms": 7.183,
+        "summed_ms": 71.009
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_4",
+        "sample": "fusedTPCNode_0_4",
+        "count": 4032,
+        "union_ms": 6.529,
+        "exclusive_of_mme_ms": 4.797,
+        "summed_ms": 147.505
+      },
+      {
+        "op": "EDMA:memcpy",
+        "sample": "41_bundle_24/memcpy/0",
+        "count": 13860,
+        "union_ms": 4.969,
+        "exclusive_of_mme_ms": 2.835,
+        "summed_ms": 39.325
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_7",
+        "sample": "fusedTPCNode_0_7",
+        "count": 4032,
+        "union_ms": 4.398,
+        "exclusive_of_mme_ms": 4.398,
+        "summed_ms": 88.09
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_8",
+        "sample": "fusedTPCNode_0_8",
+        "count": 4032,
+        "union_ms": 3.972,
+        "exclusive_of_mme_ms": 3.972,
+        "summed_ms": 87.913
+      },
+      {
+        "op": "TPC:reduce_max_multi_dim_fwd_bf16",
+        "sample": "amax_1/reduce_max_multi_dim_fwd_bf16/215_complex/reduce_max_fwd_bf16_2_complex/reduce_max_fwd_bf16_5",
+        "count": 27216,
+        "union_ms": 3.313,
+        "exclusive_of_mme_ms": 0.068,
+        "summed_ms": 23.49
+      },
+      {
+        "op": "TPC:mult_fwd_bf16",
+        "sample": "mul_2/mult_fwd_bf16/224_complex/mult_fwd_bf16_0_bundle_23/op_1",
+        "count": 192558,
+        "union_ms": 3.156,
+        "exclusive_of_mme_ms": 1.004,
+        "summed_ms": 34.441
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_132",
+        "sample": "fusedTPCNode_0_132",
+        "count": 4032,
+        "union_ms": 3.049,
+        "exclusive_of_mme_ms": 3.049,
+        "summed_ms": 70.994
+      },
+      {
+        "op": "TPC:pad_fwd_bf16",
+        "sample": "constant_pad_nd/pad_fwd_bf16/229_bundle_23/op_2",
+        "count": 190512,
+        "union_ms": 2.788,
+        "exclusive_of_mme_ms": 1.022,
+        "summed_ms": 27.147
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_131",
+        "sample": "fusedTPCNode_0_131",
+        "count": 4032,
+        "union_ms": 2.311,
+        "exclusive_of_mme_ms": 0.43,
+        "summed_ms": 50.155
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_0_bundle_51/op_5",
+        "sample": "fusedTPCNode_0_0_bundle_51/op_5",
+        "count": 1008,
+        "union_ms": 1.687,
+        "exclusive_of_mme_ms": 0.0,
+        "summed_ms": 27.788
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_1_bundle_51/op_3",
+        "sample": "fusedTPCNode_0_1_bundle_51/op_3",
+        "count": 1008,
+        "union_ms": 1.405,
+        "exclusive_of_mme_ms": 0.403,
+        "summed_ms": 24.821
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_1_bundle_50/op_0",
+        "sample": "fusedTPCNode_0_1_bundle_50/op_0",
+        "count": 3024,
+        "union_ms": 1.202,
+        "exclusive_of_mme_ms": 1.001,
+        "summed_ms": 21.893
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_1_bundle_51/op_6",
+        "sample": "fusedTPCNode_0_1_bundle_51/op_6",
+        "count": 1008,
+        "union_ms": 1.168,
+        "exclusive_of_mme_ms": 0.0,
+        "summed_ms": 26.511
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_3_bundle_24/op_0",
+        "sample": "fusedTPCNode_0_3_bundle_24/op_0",
+        "count": 3024,
+        "union_ms": 1.075,
+        "exclusive_of_mme_ms": 0.858,
+        "summed_ms": 22.337
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_0_bundle_51/op_2",
+        "sample": "fusedTPCNode_0_0_bundle_51/op_2",
+        "count": 1008,
+        "union_ms": 1.037,
+        "exclusive_of_mme_ms": 1.037,
+        "summed_ms": 18.635
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_1_bundle_51/op_1",
+        "sample": "fusedTPCNode_0_1_bundle_51/op_1",
+        "count": 1008,
+        "union_ms": 1.02,
+        "exclusive_of_mme_ms": 1.02,
+        "summed_ms": 17.672
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_0_bundle_51/op_0",
+        "sample": "fusedTPCNode_0_0_bundle_51/op_0",
+        "count": 3024,
+        "union_ms": 0.82,
+        "exclusive_of_mme_ms": 0.82,
+        "summed_ms": 18.786
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_0_bundle_51/op_8",
+        "sample": "fusedTPCNode_0_0_bundle_51/op_8",
+        "count": 966,
+        "union_ms": 0.799,
+        "exclusive_of_mme_ms": 0.0,
+        "summed_ms": 7.658
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_129_bundle_49/op_5",
+        "sample": "fusedTPCNode_0_129_bundle_49/op_5",
+        "count": 1008,
+        "union_ms": 0.562,
+        "exclusive_of_mme_ms": 0.0,
+        "summed_ms": 8.443
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_78",
+        "sample": "fusedTPCNode_0_78",
+        "count": 4032,
+        "union_ms": 0.554,
+        "exclusive_of_mme_ms": 0.554,
+        "summed_ms": 0.973
+      },
+      {
+        "op": "EDMA:202_memcpy_7004_internal",
+        "sample": "202_memcpy_7004_internal",
+        "count": 840,
+        "union_ms": 0.524,
+        "exclusive_of_mme_ms": 0.524,
+        "summed_ms": 6.065
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_130_bundle_49/op_3",
+        "sample": "fusedTPCNode_0_130_bundle_49/op_3",
+        "count": 1008,
+        "union_ms": 0.483,
+        "exclusive_of_mme_ms": 0.249,
+        "summed_ms": 7.809
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_129_bundle_49/op_2",
+        "sample": "fusedTPCNode_0_129_bundle_49/op_2",
+        "count": 1008,
+        "union_ms": 0.458,
+        "exclusive_of_mme_ms": 0.458,
+        "summed_ms": 7.861
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_129_bundle_49/op_0",
+        "sample": "fusedTPCNode_0_129_bundle_49/op_0",
+        "count": 3024,
+        "union_ms": 0.422,
+        "exclusive_of_mme_ms": 0.422,
+        "summed_ms": 9.272
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_130_bundle_49/op_1",
+        "sample": "fusedTPCNode_0_130_bundle_49/op_1",
+        "count": 1008,
+        "union_ms": 0.406,
+        "exclusive_of_mme_ms": 0.406,
+        "summed_ms": 6.503
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_1_bundle_51/op_9",
+        "sample": "fusedTPCNode_0_1_bundle_51/op_9",
+        "count": 2898,
+        "union_ms": 0.395,
+        "exclusive_of_mme_ms": 0.0,
+        "summed_ms": 8.107
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_130_bundle_49/op_6",
+        "sample": "fusedTPCNode_0_130_bundle_49/op_6",
+        "count": 1008,
+        "union_ms": 0.352,
+        "exclusive_of_mme_ms": 0.0,
+        "summed_ms": 7.622
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_129_bundle_49/op_8",
+        "sample": "fusedTPCNode_0_129_bundle_49/op_8",
+        "count": 966,
+        "union_ms": 0.308,
+        "exclusive_of_mme_ms": 0.0,
+        "summed_ms": 2.712
+      },
+      {
+        "op": "EDMA:826_memcpy_7051_internal",
+        "sample": "826_memcpy_7051_internal",
+        "count": 630,
+        "union_ms": 0.268,
+        "exclusive_of_mme_ms": 0.107,
+        "summed_ms": 1.122
+      },
+      {
+        "op": "EDMA:1420_memcpy_7073_internal",
+        "sample": "1420_memcpy_7073_internal",
+        "count": 630,
+        "union_ms": 0.263,
+        "exclusive_of_mme_ms": 0.104,
+        "summed_ms": 1.151
+      },
+      {
+        "op": "EDMA:394_memcpy_7035_internal",
+        "sample": "394_memcpy_7035_internal",
+        "count": 630,
+        "union_ms": 0.261,
+        "exclusive_of_mme_ms": 0.102,
+        "summed_ms": 1.135
+      },
+      {
+        "op": "EDMA:772_memcpy_7049_internal",
+        "sample": "772_memcpy_7049_internal",
+        "count": 630,
+        "union_ms": 0.261,
+        "exclusive_of_mme_ms": 0.098,
+        "summed_ms": 1.119
+      },
+      {
+        "op": "EDMA:1258_memcpy_7067_internal",
+        "sample": "1258_memcpy_7067_internal",
+        "count": 630,
+        "union_ms": 0.261,
+        "exclusive_of_mme_ms": 0.105,
+        "summed_ms": 1.147
+      }
+    ]
+  },
+  "forward_neg": {
+    "N": 8629,
+    "padded_N": 9216,
+    "padding_overhead_pct": 6.8,
+    "timing": {
+      "plain_standalone_ms": 567.682,
+      "plain_in_prof_proc_ms": 566.229,
+      "profiled_ms": 565.661,
+      "profiler_slowdown_pct": -0.1,
+      "device_span_ms": 563.578
+    },
+    "hbm_bmon": {
+      "ports_seen": 32,
+      "read_GB": 285.294,
+      "write_GB": 322.832,
+      "total_GB": 608.126,
+      "rounding_envelope_GB": 9.512,
+      "effective_TBps": 1.0712,
+      "effective_TBps_upper_env": 1.088,
+      "hbm_util_pct_245": 43.72,
+      "hbm_util_pct_215_practical": 49.83,
+      "hbm_time_lower_bound_ms_245": 248.215
+    },
+    "analytical_bytes_GB": {
+      "fp8_weights_read_GB": 4.756,
+      "bf16_qk_scores_write_GB": 160.322,
+      "bf16_qk_scores_rw_GB": 320.644,
+      "bf16_qk_scores_pct_of_measured_hbm": 52.73,
+      "fp8_probs_if_dram_rw_GB": 160.322,
+      "remaining_non_score_hbm_GB": 287.482
+    },
+    "compute_roofline": {
+      "fp8_linear_TFLOP": 82.098,
+      "bf16_qk_logical_TFLOP": 19.214,
+      "bf16_qk_actual_TFLOP": 20.521,
+      "fp8_av_logical_TFLOP": 19.214,
+      "fp8_av_actual_TFLOP": 20.521,
+      "total_logical_TFLOP": 120.526,
+      "total_actual_TFLOP": 123.14,
+      "achieved_total_TFLOPS_logical": 212.31,
+      "achieved_total_TFLOPS_actual": 216.92,
+      "mme_lower_bound_logical_ms": 161.601,
+      "mme_lower_bound_actual_ms": 166.138,
+      "mme_lower_bound_if_all_fp8_ms": 139.337,
+      "mme_weighted_util_logical_pct": 28.47,
+      "mme_weighted_util_actual_pct": 29.27,
+      "arithmetic_intensity_actual_flop_per_byte": 202.5,
+      "ridge_point_fp8_flop_per_byte": 353.1,
+      "ridge_point_bf16_flop_per_byte": 176.3
+    },
+    "engines_timeline": {
+      "span_ms": 563.578,
+      "compute_covered_ms": 555.368,
+      "compute_covered_pct": 98.54,
+      "uncovered_gap_ms": 8.21,
+      "uncovered_gap_pct": 1.46,
+      "mme_union_ms": 346.462,
+      "mme_active_pct": 61.48,
+      "tpc_union_ms": 317.476,
+      "tpc_active_pct": 56.33,
+      "edma_union_ms": 47.922,
+      "edma_active_pct": 8.5,
+      "mme_tpc_overlap_ms": 111.435,
+      "mme_only_ms": 235.027,
+      "tpc_only_ms": 206.041,
+      "edma_only_ms": 2.865,
+      "disjoint_ms": {
+        "MME": 223.056,
+        "TPC": 183.499,
+        "MME+TPC": 100.891,
+        "EDMA+TPC": 22.542,
+        "EDMA+MME": 11.971,
+        "EDMA+MME+TPC": 10.544,
+        "IDLE_GAP": 8.21,
+        "EDMA": 2.865
+      },
+      "recipe_count": 320,
+      "recipe_covered_ms": 563.054,
+      "inter_recipe_gap_ms": 0.524,
+      "unmatched_ends": 0,
+      "unmatched_starts": 0,
+      "excluded_hw_markers": 0
+    },
+    "categories": {
+      "edma": {
+        "events": 68720,
+        "union_ms": 47.922,
+        "pct_span": 8.5,
+        "exclusive_of_mme_ms": 25.406,
+        "overlap_with_mme_ms": 22.515
+      },
+      "mme_bf16_bmm_qk": {
+        "events": 24192,
+        "union_ms": 202.553,
+        "pct_span": 35.94,
+        "exclusive_of_mme_ms": 0.0,
+        "overlap_with_mme_ms": 202.553
+      },
+      "mme_fp8_gemm": {
+        "events": 43680,
+        "union_ms": 168.134,
+        "pct_span": 29.83,
+        "exclusive_of_mme_ms": 0.0,
+        "overlap_with_mme_ms": 168.134
+      },
+      "mme_other": {
+        "events": 24,
+        "union_ms": 0.089,
+        "pct_span": 0.02,
+        "exclusive_of_mme_ms": 0.0,
+        "overlap_with_mme_ms": 0.089
+      },
+      "pdma_other": {
+        "events": 1280,
+        "union_ms": 1.878,
+        "pct_span": 0.33,
+        "exclusive_of_mme_ms": 1.639,
+        "overlap_with_mme_ms": 0.24
+      },
+      "tpc_amax_scale": {
+        "events": 27283,
+        "union_ms": 2.52,
+        "pct_span": 0.45,
+        "exclusive_of_mme_ms": 0.128,
+        "overlap_with_mme_ms": 2.392
+      },
+      "tpc_fp8_cast": {
+        "events": 96768,
+        "union_ms": 2.244,
+        "pct_span": 0.4,
+        "exclusive_of_mme_ms": 0.0,
+        "overlap_with_mme_ms": 2.244
+      },
+      "tpc_fused_cluster": {
+        "events": 598248,
+        "union_ms": 136.14,
+        "pct_span": 24.16,
+        "exclusive_of_mme_ms": 111.94,
+        "overlap_with_mme_ms": 24.199
+      },
+      "tpc_layout_cast": {
+        "events": 193957,
+        "union_ms": 3.273,
+        "pct_span": 0.58,
+        "exclusive_of_mme_ms": 1.501,
+        "overlap_with_mme_ms": 1.772
+      },
+      "tpc_other": {
+        "events": 198078,
+        "union_ms": 3.955,
+        "pct_span": 0.7,
+        "exclusive_of_mme_ms": 1.812,
+        "overlap_with_mme_ms": 2.143
+      },
+      "tpc_residual_eltwise": {
+        "events": 36,
+        "union_ms": 0.053,
+        "pct_span": 0.01,
+        "exclusive_of_mme_ms": 0.053,
+        "overlap_with_mme_ms": 0.0
+      },
+      "tpc_softmax_fp8": {
+        "events": 217728,
+        "union_ms": 187.217,
+        "pct_span": 33.22,
+        "exclusive_of_mme_ms": 107.678,
+        "overlap_with_mme_ms": 79.538
+      }
+    },
+    "top_ops": [
+      {
+        "op": "MME:batch_gemm",
+        "sample": "bmm/batch_gemm/233_bundle_23/op_7_gemm",
+        "count": 24192,
+        "union_ms": 202.553,
+        "exclusive_of_mme_ms": 0.0,
+        "summed_ms": 1421.694
+      },
+      {
+        "op": "TPC:softmax_fwd_hf8",
+        "sample": "softmax_fp8/softmax_fwd_hf8/235_complex/softmax_fwd_hf8_0_bundle_25/op_2",
+        "count": 217728,
+        "union_ms": 187.217,
+        "exclusive_of_mme_ms": 107.678,
+        "summed_ms": 4253.941
+      },
+      {
+        "op": "MME:fp8_gemm_bf16",
+        "sample": "fp8_gemm_v2_1/fp8_gemm_bf16/237_complex/fp8_gemm_bf16_0/gemm_2_bundle_25/op_4",
+        "count": 36960,
+        "union_ms": 93.281,
+        "exclusive_of_mme_ms": 0.0,
+        "summed_ms": 375.587
+      },
+      {
+        "op": "MME:proj",
+        "sample": "L_self/proj/qkv/fp8_gemm_v2/fp8_gemm_bf16/60_complex/fp8_gemm_bf16_0/gemm_2_bundle_24/op_1",
+        "count": 6720,
+        "union_ms": 74.853,
+        "exclusive_of_mme_ms": 0.0,
+        "summed_ms": 315.273
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_0",
+        "sample": "fusedTPCNode_0_0",
+        "count": 9576,
+        "union_ms": 45.141,
+        "exclusive_of_mme_ms": 45.141,
+        "summed_ms": 1078.011
+      },
+      {
+        "op": "EDMA:63_memcpy_6858_internal",
+        "sample": "63_memcpy_6858_internal",
+        "count": 630,
+        "union_ms": 16.822,
+        "exclusive_of_mme_ms": 5.156,
+        "summed_ms": 82.742
+      },
+      {
+        "op": "EDMA:67_memcpy_6859_internal",
+        "sample": "67_memcpy_6859_internal",
+        "count": 630,
+        "union_ms": 11.934,
+        "exclusive_of_mme_ms": 11.934,
+        "summed_ms": 60.724
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_1",
+        "sample": "fusedTPCNode_0_1",
+        "count": 6048,
+        "union_ms": 10.732,
+        "exclusive_of_mme_ms": 10.732,
+        "summed_ms": 249.17
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_5",
+        "sample": "fusedTPCNode_0_5",
+        "count": 4032,
+        "union_ms": 7.372,
+        "exclusive_of_mme_ms": 7.372,
+        "summed_ms": 176.592
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_6",
+        "sample": "fusedTPCNode_0_6",
+        "count": 4032,
+        "union_ms": 7.367,
+        "exclusive_of_mme_ms": 7.367,
+        "summed_ms": 176.545
+      },
+      {
+        "op": "EDMA:slice",
+        "sample": "select_1/slice/77/slice_optimization_63/transpose",
+        "count": 15120,
+        "union_ms": 6.997,
+        "exclusive_of_mme_ms": 6.997,
+        "summed_ms": 75.666
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_4",
+        "sample": "fusedTPCNode_0_4",
+        "count": 4032,
+        "union_ms": 6.555,
+        "exclusive_of_mme_ms": 4.776,
+        "summed_ms": 150.529
+      },
+      {
+        "op": "EDMA:memcpy",
+        "sample": "41_bundle_24/memcpy/0",
+        "count": 14280,
+        "union_ms": 6.375,
+        "exclusive_of_mme_ms": 1.586,
+        "summed_ms": 36.655
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_7",
+        "sample": "fusedTPCNode_0_7",
+        "count": 4032,
+        "union_ms": 4.274,
+        "exclusive_of_mme_ms": 4.274,
+        "summed_ms": 90.407
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_8",
+        "sample": "fusedTPCNode_0_8",
+        "count": 4032,
+        "union_ms": 3.88,
+        "exclusive_of_mme_ms": 3.88,
+        "summed_ms": 88.129
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_2",
+        "sample": "fusedTPCNode_0_2",
+        "count": 7056,
+        "union_ms": 3.842,
+        "exclusive_of_mme_ms": 1.859,
+        "summed_ms": 77.422
+      },
+      {
+        "op": "TPC:mult_fwd_bf16",
+        "sample": "mul_2/mult_fwd_bf16/224_complex/mult_fwd_bf16_0_bundle_23/op_1",
+        "count": 193566,
+        "union_ms": 3.167,
+        "exclusive_of_mme_ms": 1.024,
+        "summed_ms": 34.805
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_132",
+        "sample": "fusedTPCNode_0_132",
+        "count": 4032,
+        "union_ms": 3.081,
+        "exclusive_of_mme_ms": 3.081,
+        "summed_ms": 71.71
+      },
+      {
+        "op": "TPC:pad_fwd_bf16",
+        "sample": "constant_pad_nd/pad_fwd_bf16/229_bundle_23/op_2",
+        "count": 193536,
+        "union_ms": 2.824,
+        "exclusive_of_mme_ms": 1.052,
+        "summed_ms": 28.18
+      },
+      {
+        "op": "TPC:reduce_max_multi_dim_fwd_bf16",
+        "sample": "amax_1/reduce_max_multi_dim_fwd_bf16/215_complex/reduce_max_fwd_bf16_2_complex/reduce_max_fwd_bf16_5",
+        "count": 27216,
+        "union_ms": 2.465,
+        "exclusive_of_mme_ms": 0.073,
+        "summed_ms": 23.099
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_131",
+        "sample": "fusedTPCNode_0_131",
+        "count": 4032,
+        "union_ms": 2.292,
+        "exclusive_of_mme_ms": 0.434,
+        "summed_ms": 50.835
+      },
+      {
+        "op": "TPC:convert_to_fp8_bf16",
+        "sample": "cast_to_fp8_v2_1/convert_to_fp8_bf16/221_complex/cast_bf16_to_hf8_4_optimized_bundle_25/op_0",
+        "count": 96768,
+        "union_ms": 2.244,
+        "exclusive_of_mme_ms": 0.0,
+        "summed_ms": 47.275
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_0_bundle_51/op_5",
+        "sample": "fusedTPCNode_0_0_bundle_51/op_5",
+        "count": 1008,
+        "union_ms": 1.691,
+        "exclusive_of_mme_ms": 0.0,
+        "summed_ms": 27.621
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_1_bundle_51/op_3",
+        "sample": "fusedTPCNode_0_1_bundle_51/op_3",
+        "count": 1008,
+        "union_ms": 1.406,
+        "exclusive_of_mme_ms": 0.403,
+        "summed_ms": 24.841
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_1_bundle_51/op_6",
+        "sample": "fusedTPCNode_0_1_bundle_51/op_6",
+        "count": 1008,
+        "union_ms": 1.165,
+        "exclusive_of_mme_ms": 0.0,
+        "summed_ms": 26.496
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_3_bundle_24/op_0",
+        "sample": "fusedTPCNode_0_3_bundle_24/op_0",
+        "count": 3024,
+        "union_ms": 1.052,
+        "exclusive_of_mme_ms": 0.844,
+        "summed_ms": 22.914
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_0_bundle_51/op_2",
+        "sample": "fusedTPCNode_0_0_bundle_51/op_2",
+        "count": 1008,
+        "union_ms": 1.037,
+        "exclusive_of_mme_ms": 1.037,
+        "summed_ms": 18.646
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_1_bundle_51/op_1",
+        "sample": "fusedTPCNode_0_1_bundle_51/op_1",
+        "count": 1008,
+        "union_ms": 1.021,
+        "exclusive_of_mme_ms": 1.021,
+        "summed_ms": 17.67
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_1_bundle_50/op_0",
+        "sample": "fusedTPCNode_0_1_bundle_50/op_0",
+        "count": 3024,
+        "union_ms": 1.018,
+        "exclusive_of_mme_ms": 0.799,
+        "summed_ms": 22.587
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_0_bundle_51/op_8",
+        "sample": "fusedTPCNode_0_0_bundle_51/op_8",
+        "count": 1008,
+        "union_ms": 0.864,
+        "exclusive_of_mme_ms": 0.0,
+        "summed_ms": 8.952
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_0_bundle_51/op_0",
+        "sample": "fusedTPCNode_0_0_bundle_51/op_0",
+        "count": 3024,
+        "union_ms": 0.818,
+        "exclusive_of_mme_ms": 0.818,
+        "summed_ms": 18.768
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_129_bundle_49/op_5",
+        "sample": "fusedTPCNode_0_129_bundle_49/op_5",
+        "count": 1008,
+        "union_ms": 0.562,
+        "exclusive_of_mme_ms": 0.0,
+        "summed_ms": 8.481
+      },
+      {
+        "op": "EDMA:202_memcpy_6860_internal",
+        "sample": "202_memcpy_6860_internal",
+        "count": 840,
+        "union_ms": 0.524,
+        "exclusive_of_mme_ms": 0.524,
+        "summed_ms": 6.033
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_78",
+        "sample": "fusedTPCNode_0_78",
+        "count": 4032,
+        "union_ms": 0.513,
+        "exclusive_of_mme_ms": 0.513,
+        "summed_ms": 1.017
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_130_bundle_49/op_3",
+        "sample": "fusedTPCNode_0_130_bundle_49/op_3",
+        "count": 1008,
+        "union_ms": 0.478,
+        "exclusive_of_mme_ms": 0.246,
+        "summed_ms": 7.777
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_129_bundle_49/op_2",
+        "sample": "fusedTPCNode_0_129_bundle_49/op_2",
+        "count": 1008,
+        "union_ms": 0.459,
+        "exclusive_of_mme_ms": 0.459,
+        "summed_ms": 7.862
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_1_bundle_51/op_9",
+        "sample": "fusedTPCNode_0_1_bundle_51/op_9",
+        "count": 3024,
+        "union_ms": 0.437,
+        "exclusive_of_mme_ms": 0.0,
+        "summed_ms": 9.384
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_129_bundle_49/op_0",
+        "sample": "fusedTPCNode_0_129_bundle_49/op_0",
+        "count": 3024,
+        "union_ms": 0.424,
+        "exclusive_of_mme_ms": 0.424,
+        "summed_ms": 9.287
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_130_bundle_49/op_1",
+        "sample": "fusedTPCNode_0_130_bundle_49/op_1",
+        "count": 1008,
+        "union_ms": 0.405,
+        "exclusive_of_mme_ms": 0.405,
+        "summed_ms": 6.482
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_130_bundle_49/op_6",
+        "sample": "fusedTPCNode_0_130_bundle_49/op_6",
+        "count": 1008,
+        "union_ms": 0.352,
+        "exclusive_of_mme_ms": 0.0,
+        "summed_ms": 7.621
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_129_bundle_49/op_8",
+        "sample": "fusedTPCNode_0_129_bundle_49/op_8",
+        "count": 1008,
+        "union_ms": 0.32,
+        "exclusive_of_mme_ms": 0.0,
+        "summed_ms": 3.138
+      },
+      {
+        "op": "TPC:fusedTPCNode_0_2_bundle_50/op_64",
+        "sample": "fusedTPCNode_0_2_bundle_50/op_64",
+        "count": 3024,
+        "union_ms": 0.274,
+        "exclusive_of_mme_ms": 0.092,
+        "summed_ms": 5.865
+      },
+      {
+        "op": "EDMA:556_memcpy_6897_internal",
+        "sample": "556_memcpy_6897_internal",
+        "count": 630,
+        "union_ms": 0.263,
+        "exclusive_of_mme_ms": 0.104,
+        "summed_ms": 1.151
+      },
+      {
+        "op": "EDMA:286_memcpy_6887_internal",
+        "sample": "286_memcpy_6887_internal",
+        "count": 630,
+        "union_ms": 0.26,
+        "exclusive_of_mme_ms": 0.099,
+        "summed_ms": 1.128
+      },
+      {
+        "op": "EDMA:934_memcpy_6911_internal",
+        "sample": "934_memcpy_6911_internal",
+        "count": 630,
+        "union_ms": 0.257,
+        "exclusive_of_mme_ms": 0.093,
+        "summed_ms": 1.107
+      }
+    ]
+  }
+}

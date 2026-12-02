@@ -1,0 +1,278 @@
+{
+  "date": "2026-11-23",
+  "status": "accepted_committed",
+  "deployment": {
+    "host": "<SSH_USER>@<COMFYUI_HOST>",
+    "checkout": "<SERVER_HOME>/ComfyUI-Gaudi",
+    "service_url": "http://<COMFYUI_HOST>:8189",
+    "service_pid": 174373,
+    "baseline_commit": "05ec0344a4ec835e2c38b12516bcfb80d3248caa",
+    "accepted_commit": "0050e880059edc56ca584b6bc1705e2f1b4d006a",
+    "accepted_at": "2026-11-23T20:38:00+08:00",
+    "staged_id": "05ec0344+staged.0f797c854a4b",
+    "staged_tree": "22da866d692ab0a57a982604d70369402f0fc5db",
+    "deployed_at": "2026-11-23T02:46:02+08:00",
+    "backup_dir": "<SERVER_HOME>/gaudi2/comfyui-hpu/deploy-moss-fp8-p1-2026-11-22/baseline-backup",
+    "audit_dir": "<SERVER_HOME>/gaudi2/comfyui-hpu/audit-moss-fp8-dit-p1-2026-11-22",
+    "ab_dir": "<SERVER_HOME>/gaudi2/comfyui-hpu/deploy-moss-fp8-p1-2026-11-22/ab",
+    "verified_file_match": "14/14",
+    "file_hashes_sha256": {
+      "comfy/ldm/modules/hpu_attention.py": "6f5984661c5dfa3a39d7bf55f27fbce1319854942f0e562a62734fd2cea45960",
+      "comfy/ldm/moss_image/model.py": "cd12850b81a3f18b02d811fb595964dc07e568584bcf99f1c4ab627f73fb3a96",
+      "comfy/text_encoders/hpu_qwen35_tpc/__init__.py": "1f0388885f4fefce41ece918610e16de06e69835483bd41db6769b5772aa16a0",
+      "comfy/text_encoders/hpu_qwen35_tpc/bridge.cpp": "47ea71aa38a8fbeaad48cc17175d85f29dc494f8f6420bbac73c1a13c4f153ce",
+      "comfy/text_encoders/hpu_qwen35_tpc/glue.cpp": "be59ac65491bd8f205e9b7306cc62ad119942ae9b9e8a371fa4ca80434c8a54c",
+      "comfy/text_encoders/hpu_qwen35_tpc/moss_expmax_fp8.c": "e2d2f9d4f1c22c21e5f0ab57efba1c7c2871a5bf5d0e4b12b8fe7ecb3cd1c9f1",
+      "comfy/text_encoders/hpu_qwen35_tpc/moss_hnd_scale_quant.c": "fdcfe49a02f81c05e36689f4f56d280388896f952c5851404148e9c9de56cdda",
+      "comfy/text_encoders/hpu_qwen35_tpc/moss_hnd_scale_sum_quant.c": "1ddd69c2482a1e362fe3f64b56918df8276a0d3aad17df472de43f9f9068d12f",
+      "comfy/text_encoders/hpu_qwen35_tpc/moss_qkv_prep.c": "2f24f9feea5697cdaefc30b1381024e9e2cf7f6586c19498e61a6ebb338c017e",
+      "comfy/text_encoders/hpu_qwen35_tpc/moss_res_adaln_quant.c": "2a0b05b0487d531da10d07913746f1ee45a61a236a84dfeb41365aac644902cc",
+      "comfy/text_encoders/hpu_qwen35_tpc/moss_situ_quant.c": "39d432b2d5b115ce8feb088fb49a9daea3a591fb79b1f94352ead79c0b908ee7",
+      "comfy/text_encoders/hpu_qwen35_tpc/params.h": "9f955db37148e2729017e85f2f3c73b1f0f5329ef652f8dc2b7ec19034b5b674",
+      "scripts/gaudi/build_qwen35_tpc.py": "3907447fe5d9f18b76ae5751058a8baba9cf51d15c20cab484fb6ad317222531",
+      "tests-unit/comfy_test/hpu_moss_block_test.py": "7dec62da57d6d2c24be2913b9a7d1034dc51f5c230675f9d01e433cca31c758d"
+    },
+    "binary_hashes_sha256": {
+      "build/hpu/libcomfy_qwen35_tpc.so": "c631c05fa3f2d5c9bcca9b161dfa8c99f8cd98feb173f5ce74807353b813c173",
+      "build/hpu/comfy_qwen35_tpc_bridge.so": "5b68bc307cd27c8568d36b183f586cf1e454354874a9a4212c056bf9a45af6be"
+    }
+  },
+  "workload": {
+    "workflow_file": "user/default/workflows/moss/fp8-15setp-image_moss_image_t2i.json",
+    "unet": "Moody-Moss-Mix-V5.5_00001__clean-fp8.safetensors",
+    "resolution": "1088x1936",
+    "steps": 15,
+    "cfg": 3.0,
+    "sampler": "er_sde",
+    "scheduler": "simple",
+    "seed": 59084826382875,
+    "N_pos": 8506,
+    "N_neg": 8629
+  },
+  "optimizations": [
+    {
+      "id": "p1_1_custom_expmax_fp8_rmw_attention",
+      "title": "Custom comfy_moss_expmax_fp8 (u16_sat zero-branch double-row SRAM kernel) + single rmw_s + 4-slot psec RMW attention",
+      "files": [
+        "comfy/text_encoders/hpu_qwen35_tpc/moss_expmax_fp8.c",
+        "comfy/ldm/modules/hpu_attention.py",
+        "comfy/text_encoders/hpu_qwen35_tpc/params.h",
+        "comfy/text_encoders/hpu_qwen35_tpc/glue.cpp",
+        "comfy/text_encoders/hpu_qwen35_tpc/bridge.cpp",
+        "comfy/text_encoders/hpu_qwen35_tpc/__init__.py",
+        "scripts/gaudi/build_qwen35_tpc.py"
+      ],
+      "details": "Replaced vendor SOFTMAX_HF8_1B inside the RMW attention pipeline with a custom 16 KiB small-VLM zero-spill TPC-C kernel (comfy_moss_expmax_fp8) using u16 saturating bias subtraction (c_bias_u16=17262), zero-branch tail masking in 4 VRF registers (supporting both body_v%8==0 and body_v%8==4 e.g. 4096/8704 plus a 2-pass general fallback for arbitrary k_pad%256==0 and rows=1), and deferred row-sum normalization. Paired with build_rmw_fp8_expmax_plan using ONE single <=16 MiB rmw_s section for both S slots (avoiding cross-RMW-section Synapse barriers), 4 separate non-RMW psec[0..3] sections (15.94 MiB workspace), group_heads=6, tile=480, and qk_dim=128 always (eliminating the qk_dim=192 algebraic sentinel). 42-layer pos attention TPC dropped 176.68 -> 107.53 ms (2.560 ms/L, 1.64x faster) and exposed time exclusive of MME dropped 24.26 -> 3.92 ms (-20.34 ms/fwd)."
+    },
+    {
+      "id": "p1_2_moss_qkv_prep_mode2_permuted_v_and_nonlinear_qk",
+      "title": "moss_qkv_prep mode=2: qk_dim=128 always, permutation-invariant Q/K (drop SW_LINEAR), paired 256B all_lanes-permuted V_fp8, hoisted m32",
+      "files": [
+        "comfy/text_encoders/hpu_qwen35_tpc/moss_qkv_prep.c",
+        "comfy/text_encoders/hpu_qwen35_tpc/glue.cpp",
+        "comfy/text_encoders/hpu_qwen35_tpc/bridge.cpp",
+        "comfy/text_encoders/hpu_qwen35_tpc/__init__.py",
+        "comfy/ldm/moss_image/model.py"
+      ],
+      "details": "Added mode=2 to moss_qkv_prep (while preserving modes 0/1 for fallback): qk_dim=128 with k_pad=ceil_512(rows), dropped SW_LINEAR on both Q and K (Q@K^T is bit-identical under shared lane permutation), wrote V_fp8 as paired 256B coalesced all_lanes-permuted rows [256, k_pad/2, 24] viewed zero-copy as [24, k_pad, 128] matching moss_expmax_fp8 output layout, and hoisted gen_shuffle_map_32bit_nolut() across all modes. 42-layer pos moss_qkv_prep dropped 27.57 -> 20.60 ms (0.656 -> 0.490 ms/L, -6.97 ms/fwd, 1.34x)."
+    },
+    {
+      "id": "p1_3_moss_hnd_scale_sum_quant_batched_div",
+      "title": "New moss_hnd_scale_sum_quant (16x batched 4-head x 8-row v_f32_div + SRAM bundling) and m32 hoisting across MOSS TPC kernels",
+      "files": [
+        "comfy/text_encoders/hpu_qwen35_tpc/moss_hnd_scale_sum_quant.c",
+        "comfy/text_encoders/hpu_qwen35_tpc/moss_hnd_scale_quant.c",
+        "comfy/text_encoders/hpu_qwen35_tpc/moss_situ_quant.c",
+        "comfy/text_encoders/hpu_qwen35_tpc/moss_res_adaln_quant.c",
+        "comfy/ldm/moss_image/model.py",
+        "tests-unit/comfy_test/hpu_moss_block_test.py"
+      ],
+      "details": "Added 15 KiB small-VLM moss_hnd_scale_sum_quant (19th kernel in TPC library) fusing head_scale[h]/sum_in[h,r] + HND->NHD + per-row FP8 quant. Packing 4 heads x 8 rows into 6 float64 vectors via mov_dg/mov_g cut FP32 vector divisions 16x (12.91 -> 6.51 ms, 0.155 ms/L) while keeping sum_in allRequired=1 preserved Synapse SRAM bundling with o_proj (ev=4032, 4.57 ms overlapped with MME, only 1.94 ms exposed vs P0 moss_hnd_scale_quant 2.10 ms). Hoisted gen_shuffle_map_32bit_nolut() in moss_hnd_scale_quant/moss_situ_quant/moss_res_adaln_quant and BF16 rstd multiply in moss_res_adaln_quant. Kept exact LoRA weight_function fallback with attn_sum and 0 Dynamo graph breaks on both compiled block stages."
+    }
+  ],
+  "live_8189_http_ab": {
+    "orig_33cf2d55": {
+      "cold_s": 59.375,
+      "warm_s": 18.832
+    },
+    "round1_f0a3235c": {
+      "cold_s": 40.007,
+      "warm_median_s": 14.797
+    },
+    "p0_05ec0344": {
+      "cold_s": 38.617,
+      "warm_median_s": 12.927
+    },
+    "p1": {
+      "cold_s": 37.614,
+      "warm_exact_s": 12.535,
+      "warm_samples_s": [12.535, 12.333, 12.288, 12.327, 12.3, 12.328],
+      "warm_median_s": 12.328,
+      "warm_first3_median_s": 12.333,
+      "delta_vs_p0_s": -0.599,
+      "delta_vs_p0_pct": -4.63,
+      "delta_vs_orig_s": -6.504,
+      "delta_vs_orig_pct": -34.54,
+      "nonblack_1088_runs": "7/7",
+      "ab_vs_05ec0344_p0": {
+        "rgb_mae": 14.9704,
+        "rgb_rmse": 29.5544,
+        "rgb_max_abs_diff": 250.0,
+        "psnr_db": 18.72,
+        "cosine_sim": 0.967947,
+        "a_mean_std": [99.84, 62.72],
+        "b_mean_std": [97.31, 61.25]
+      },
+      "ab_vs_33cf2d55_bf16sdpa": {
+        "rgb_mae": 17.2545,
+        "rgb_rmse": 32.6236,
+        "rgb_max_abs_diff": 253.0,
+        "psnr_db": 17.86,
+        "cosine_sim": 0.960637,
+        "a_mean_std": [98.86, 63.32],
+        "b_mean_std": [97.31, 61.25]
+      },
+      "multi_shape": {
+        "1024x1024_6steps": {"wall_s": 3.646, "mean": 98.43, "std": 61.31},
+        "512x512_6steps": {"wall_s": 3.919, "mean": 108.55, "std": 58.55}
+      },
+      "free_reload": {
+        "http_status": 200,
+        "mem_before_free": "28261, 84, 51",
+        "mem_after_free": "23921, 84, 50",
+        "mem_after_reload": "28383, 83, 47",
+        "reload_4steps_s": 31.077,
+        "reload_mean_std": [89.8, 65.3]
+      },
+      "log_errors": 0,
+      "log_interesting_count": 1
+    }
+  },
+  "calibrated_hardware_audit": {
+    "profiler_slowdown_pct": {"pos": 0.25, "neg": -0.03},
+    "rollup_15_steps": {
+      "orig_33cf2d55": {
+        "dit_warm_15_steps_s": 17.177,
+        "dit_s_per_step": 1.145,
+        "total_hbm_15_steps_TB": 18.377,
+        "sustained_hbm_TBps_15_steps": 1.07,
+        "mme_weighted_util_15_steps_pct": 27.94
+      },
+      "p0_05ec0344": {
+        "dit_warm_15_steps_s": 11.5464,
+        "dit_s_per_step": 0.7698,
+        "dit_steady_step_median_s": 0.7654,
+        "total_hbm_15_steps_TB": 9.587,
+        "sustained_hbm_TBps_15_steps": 0.8303,
+        "sustained_hbm_util_pct_245": 33.89,
+        "mme_weighted_util_15_steps_pct": 41.57,
+        "mme_all_fp8_util_15_steps_pct": 35.86
+      },
+      "p1": {
+        "dit_cold_15_steps_s": 15.5848,
+        "dit_warm_15_steps_s": 10.9482,
+        "dit_s_per_step": 0.7299,
+        "dit_steady_step_median_s": 0.7265,
+        "fwd30_standalone_sum_s": 10.8627,
+        "cfg_sampler_prep_overhead_s": 0.0855,
+        "total_hbm_15_steps_TB": 12.821,
+        "sustained_hbm_TBps_15_steps": 1.1711,
+        "sustained_hbm_util_pct_245": 47.8,
+        "total_logical_PFLOP_15_steps": 3.582,
+        "mme_lower_bound_15_steps_s": 4.799,
+        "mme_lower_bound_all_fp8_15_steps_s": 4.141,
+        "mme_weighted_util_15_steps_pct": 43.84,
+        "mme_all_fp8_util_15_steps_pct": 37.82
+      }
+    },
+    "forward_pos": {
+      "N": 8506,
+      "plain_standalone_ms": {"p0": 378.647, "p1": 364.03, "delta_ms": -14.617},
+      "device_span_ms": {"p0": 379.143, "p1": 359.49, "delta_ms": -19.653},
+      "hbm_bmon": {
+        "p0_total_GB": 315.946,
+        "p1_read_GB": 299.6,
+        "p1_write_GB": 125.0,
+        "p1_total_GB": 424.6,
+        "p1_effective_TBps": 1.17,
+        "p1_hbm_util_pct_245": 47.6
+      },
+      "engines": {
+        "mme_active_pct": {"p0": 70.46, "p1": 76.35},
+        "tpc_active_pct": {"p0": 78.99, "p1": 62.2},
+        "edma_active_pct": {"p0": 1.53, "p1": 1.45},
+        "mme_tpc_overlap_ms": {"p0": 198.176, "p1": 149.9},
+        "mme_only_ms": {"p0": 69.0, "p1": 124.6},
+        "tpc_only_ms": {"p0": 101.304, "p1": 73.7},
+        "uncovered_gap_ms": {"p0": 10.3, "p1": 10.9}
+      },
+      "categories_p1_ms": {
+        "mme_other": {"p0_union": 160.105, "p1_union": 168.4},
+        "tpc_moss_expmax_fp8": {"p0_softmax_union": 176.684, "p1_union": 107.53, "p0_excl_mme": 24.259, "p1_excl_mme": 3.92},
+        "mme_fp8_gemm": {"p0_union": 107.037, "p1_union": 106.06},
+        "tpc_moss_situ_quant": {"p0_union": 42.848, "p1_union": 42.86, "p0_excl_mme": 21.23, "p1_excl_mme": 21.24},
+        "tpc_fused_cluster": {"p0_union": 38.86, "p1_union": 38.84, "p0_excl_mme": 18.827, "p1_excl_mme": 18.88},
+        "tpc_moss_qkv_prep": {"p0_union": 27.573, "p1_union": 20.6, "p0_excl_mme": 27.573, "p1_excl_mme": 20.6},
+        "tpc_moss_res_adaln_quant": {"p0_union": 18.359, "p1_union": 18.14, "p0_excl_mme": 9.139, "p1_excl_mme": 9.01},
+        "tpc_moss_hnd_scale_sum_quant": {"p0_hnd_union": 5.948, "p1_union": 6.51, "p0_excl_mme": 2.102, "p1_excl_mme": 1.94},
+        "edma": {"p0_union": 5.78, "p1_union": 5.22, "p0_excl_mme": 3.65, "p1_excl_mme": 2.37}
+      }
+    },
+    "forward_neg": {
+      "N": 8629,
+      "plain_standalone_ms": {"p0": 380.05, "p1": 360.15, "delta_ms": -19.9},
+      "device_span_ms": {"p0": 380.115, "p1": 360.69, "delta_ms": -19.425},
+      "hbm_bmon": {
+        "p0_total_GB": 323.211,
+        "p1_read_GB": 303.4,
+        "p1_write_GB": 126.7,
+        "p1_total_GB": 430.2,
+        "p1_effective_TBps": 1.19,
+        "p1_hbm_util_pct_245": 48.8
+      },
+      "engines": {
+        "mme_active_pct": {"p0": 70.95, "p1": 76.67},
+        "tpc_active_pct": {"p0": 79.97, "p1": 62.89},
+        "mme_tpc_overlap_ms": {"p0": 203.376, "p1": 153.7},
+        "mme_only_ms": {"p0": 66.3, "p1": 122.9},
+        "tpc_only_ms": {"p0": 100.608, "p1": 73.1},
+        "uncovered_gap_ms": {"p0": 9.4, "p1": 10.6}
+      }
+    },
+    "block_bench_pos": {
+      "pre_attn_ms": {"p0": 2.073, "p1": 1.909},
+      "rmw_attn_ms": {"p0": 4.684, "p1": 4.392},
+      "post_attn_ffn_ms": {"p0": 3.74, "p1": 3.762},
+      "full_block_ms": {"p0": 9.654, "p1": 9.237},
+      "dynamo_explain": {
+        "pre_attn": {"graph_count": 1, "graph_break_count": 0},
+        "post_attn_ffn": {"graph_count": 1, "graph_break_count": 0}
+      }
+    },
+    "memory_and_telemetry": {
+      "InUse_GiB": 6.489,
+      "MaxInUse_GiB": 20.536,
+      "hl_smi_mem_used_max_mib": {"p0": 6918.0, "p1": 6783.0},
+      "power_mean_w": {"p0": 405.07, "p1": 423.88},
+      "power_max_w": {"p0": 428.0, "p1": 444.0},
+      "temp_mean_c": 51.5,
+      "temp_max_c": 53.0,
+      "aip_util_mean_pct": {"p0": 66.71, "p1": 68.98},
+      "aip_util_max_pct": {"p0": 71.0, "p1": 74.0},
+      "clock_mhz": 1650.0
+    }
+  },
+  "accuracy_and_reliability": {
+    "42_layer_vs_bf16_sdpa": {
+      "pos": {"mode": "expmax", "workspace_bytes": 16711936, "finite": true, "rrmse_pct": 6.4631, "cosine": 0.997832, "max_abs": 1.6211},
+      "neg": {"mode": "expmax", "workspace_bytes": 16711936, "finite": true, "rrmse_pct": 6.5728, "cosine": 0.997763, "max_abs": 2.0586}
+    },
+    "live_8189_http_1088x1936": "7/7 finite non-black (0 NaN)"
+  },
+  "automated_validation": {
+    "vlm_safety": "PASS (all 6 MOSS kernels <= 16 KiB small VLM, 0 stack spills above 16 KiB)",
+    "tpc_build_and_check": "PASS (19 kernels: 13 Qwen + 6 MOSS)",
+    "scripts_gaudi_smoke": "PASS (hpu:0 GAUDI2, torch 2.13.0a0+git2469d18)",
+    "pytest_19_hpu_suites": "463 passed, 0 failed in 402.98s (includes 29/29 hpu_moss_block_test.py)"
+  }
+}
