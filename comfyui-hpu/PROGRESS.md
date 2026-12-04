@@ -1,6 +1,6 @@
 # 当前状态、优化里程碑与后续方向
 
-更新于 2026-11-29（Asia/Shanghai）。本文件汇总线上已验收状态、历次关键优化里程碑，以及面向后续优化的剩余机会与失败候选重测条件。
+更新于 2026-12-05（Asia/Shanghai）。本文件汇总线上已验收状态、历次关键优化里程碑，以及面向后续优化的剩余机会与失败候选重测条件。
 
 ---
 
@@ -9,14 +9,40 @@
 | 项目 | 当前值 |
 |---|---|
 | 线上服务与目录 | `$COMFYUI_URL`（`http://<COMFYUI_HOST>:8189`，配置见本地 `deployment/gaudi.env`）· `<SERVER_HOME>/ComfyUI-Gaudi`（原始 `<SERVER_HOME>/ComfyUI` 只读） |
-| 已验收产品提交 | **`32d3c526b86d1bacb29c0f33988a62b6a70c6cb4`**（状态：`accepted_committed`） |
-| 备份目录（服务端） | `<SERVER_HOME>/gaudi2/comfyui-hpu/deploy-backups/pre-p0p1-20261128` |
+| 已验收产品提交 | **`11dcfcc65520e6bb50a791fa98441ee6b27003ae`**（状态：`accepted_committed`，基线 `32d3c526`） |
+| 备份目录（服务端） | `<SERVER_HOME>/gaudi2/comfyui-hpu/deploy-backups/pre-qwen3vl-decode-20261203` |
 | 运行环境 | 单卡 Gaudi2 HL-225、Habana 1.24.2、Python 3.10、Habana torch `2.13.0a0+git2469d18`、eager |
-| 生产 TPC-C 算子库 | **27 核**（13 Qwen3.5 PE/MTP + 1 Qwen BF16 expmax + 6 MOSS FP8 + 2 Wan VAE + 5 Qwen FP8 DiT），`./init-hpu.sh` 编译、`./start-hpu.sh` 仅校验 |
-| 自动化回归 | `scripts.gaudi.smoke` PASS，全量 HPU 单元测试 **`582 passed, 0 failed`**（含新增 20 项 P0/P1 单测），`COMFY_HPU_DISABLE_QWEN35_TPC=1` 无损回退 PASS |
-| 默认 UI 工作流 | `Qwen-Image-2.1-Turbo-FP8-PE-MTP-HPU.json`（自动启用 Phase-3）；`qwen_image_2_1/image_qwen_image_2_1_turbo_t2i.json`（纯 BF16 DiT/CLIP/VAE + FP8-MTP PE）；MOSS `fp8-15setp-image_moss_image_t2i.json`（自动启用 P1） |
+| 生产 TPC-C 算子库 | **29 核**（13 Qwen3.5 PE/MTP + 2 Qwen3-VL 解码 + 1 Qwen BF16 expmax + 6 MOSS FP8 + 2 Wan VAE + 5 Qwen FP8 DiT），`./init-hpu.sh` 编译、`./start-hpu.sh` 仅校验 |
+| 自动化回归 | `build_qwen35_tpc.py --check` PASS，`scripts.gaudi.smoke` PASS，全量 HPU 单元测试 **`594 passed, 0 failed`**（含新增 12 项 Qwen3-VL 解码单测），`COMFY_HPU_DISABLE_QWEN35_TPC=1` 无损回退 PASS |
+| 默认 UI 工作流 | `Qwen-Image-2.1-Turbo-FP8-PE-MTP-HPU.json`（自动启用 Phase-3）；`qwen_image_2_1/image_qwen_image_2_1_turbo_t2i.json`；`Qwen3-VL-8B`（FP8 & BF16）作为 `TextGenerate` PE 或 CLIP 编码自动走 HPU 加速 |
 
-### 1.1 本轮验收交付记录（Qwen-Image 2.1 编辑工作流 P0 + P1，提交 `32d3c526`）
+### 1.1 本轮验收交付记录（Qwen3-VL-8B FP8 & BF16 HPU 解码适配，提交 `11dcfcc6`）
+
+- **状态**：`accepted_committed`（已于 2026-12-05 通过人工验收并提交推送；基线 `32d3c526b86d1bacb29c0f33988a62b6a70c6cb4` → 产品提交 `11dcfcc65520e6bb50a791fa98441ee6b27003ae`）
+- **核心改动**：
+  - **模块化 HPU 编译解码引擎 (`comfy/text_encoders/hpu_qwen3vl.py` + `qwen3vl.py`)**：36 层按 6 层模块化静态编译（7 recipes/tok）、8 步片上批量环（`batch_steps=8`）、步级共享 `attn_mask` + 原生 `FusedSDPA("fp32", False)`、按需连续增长分桶 KV 缓存（`init_slack=512, grow_step=1024, align=256`，动态维 2 零重编译）、克隆 `embeds` 防原地残差污染、完整保留 MRoPE `rope_offset` / `deepstack_embeds` / hooks / LoRA / `COMFY_HPU_DISABLE_QWEN3VL_DECODE=1` 回退。
+  - **2 枚新增 + 1 枚扩展 Gaudi2 TPC-C 核（库升至 29 核）**：`qwen3vl_qk_norm_rope.c`（0 spill，融合 Q/K RMSNorm + full-128 split-half RoPE + 查表 + 转置，`-0.37 ms/tok`）、`qwen3vl_sample_step.c`（0 spill，融合 `temp/min_p/top_p/softmax/CDF` 采样 + `pos+1`，配合 `topk` `-0.13 ms/tok`）；扩展 `rmsnorm_quant.c` 支持 `store_norm=2` 纯 BF16 融合残差+RMSNorm（为 BF16 减 `-0.43 ms/tok`）及 `!add_one` 全 FP32 权重乘精度对齐 `F.rms_norm`。
+  - **预填充提速 (`comfy/text_encoders/llama.py`)**：`past_len == 0` 即启用 `hpu_bf16_encode`（原生 RoPE + `FusedSDPA`），并在 `Attention`（Q/K/V）与 `MLP`（gate/up）共享一次动态 FP8 输入量化；2,778-tok 预填充降至 `252 ms`（FP8）/ `275 ms`（BF16）。
+  - **实测淘汰（未合入）**：自写 TPC 向量 `qwen3vl_gqa_decode_s1/s2` 在 `pos=2778` 陷入 TPC 算力瓶颈（反慢 `+3.6 ms/tok` 于 MME `FusedSDPA`），已按 Playbook 规则删除；`silu_mul_quant` 破坏 Synapse SRAM 捆绑（反慢 `+0.11..+0.19 ms/tok`），在 `hpu_qwen3vl.py` 默认关闭。
+- **关键实测结果**（证据：[qwen3vl-decode-audit-2026-12-03.json](evidence/qwen3vl-decode-audit-2026-12-03.json)）：
+  - **`qwen3vl_8b_fp8_scaled.safetensors`**（无 MTP 权重）：WF#11 独立解码（`pos=2778, cap=3328`）`3.95 → 169.4 tok/s`（`5.903 ms/tok`，**`42.9×`**；短 prompt `cap=768` 达 **`176.3 tok/s`**，达原生 MME Linear 硬件下界 `5.07 ms` 的 `89.5%`）；自然 WF#11 `TextGenerate` 热态 `56.0 → 1.89 s`（266 tok，`162.0 tok/s`）；**8189 实机热态**整图 `8.06 s`（`TextGenerate` 508 tok **`165.1 tok/s`**、峰值 **`167.7 tok/s`**）；32 端口 AXI BMON `8.672 GB/tok` 读（理论下限 `8.681 GB`、`0.999×`）、`0.013 GB/tok` 写（零溢写）、`1.496 TB/s`；贪婪匹配 `32/32`（且在 step 12 追平 BF16 真值）、teacher-forced `31/31` top-1、KV 增长 `80/80` 精确一致。
+  - **`qwen3vl_8b_bf16.safetensors`**：WF#11 独立解码 `5.95 → 122.6 tok/s`（`8.156 ms/tok`，**`20.6×`**；短 prompt 达 **`127.4 tok/s`**，达 MME Linear 硬件下界 `7.12 ms` 的 `90.7%`）；自然 WF#11 `TextGenerate` 热态 `36.0 → 1.99 s`（208 tok，`120.8 tok/s`）；**8189 实机热态**整图 **`6.87 s`**（`TextGenerate` 219 tok **`117.9 tok/s`**、稳态 `121.7 tok/s`）；32 端口 AXI BMON `15.553 GB/tok` 读（理论下限 `15.630 GB`、`0.995×`）、`0.013 GB/tok` 写、持续带宽 **`1.931 TB/s`**（2.45 TB/s 峰值的 **`77.9%`**，MME 占空比 `88.1%`、TPC 仅 `4.4%`）；贪婪匹配 `32/32`、teacher-forced `31/31` top-1（`min_cos=0.9984`）、KV 增长 `80/80` 精确一致。
+  - **8189 回归**：标准 `qwen-image21-turbo-api.json` 烟雾 PASS（无回归）。
+- **已部署文件 SHA256**（本地暂存与服务端 `<SERVER_HOME>/ComfyUI-Gaudi` 逐位一致）：
+  - `comfy/text_encoders/llama.py`: `e9fb79daeeb04662fff4c15386c8887296c62687d2a16f760ffd40092d4f2995`
+  - `comfy/text_encoders/qwen3vl.py`: `a6fe6a26aeef2fcb92c4c1c7a34632f83f20e7fbdbd9b18d8c2757ebcf9b25e4`
+  - `comfy/text_encoders/hpu_qwen3vl.py`: `c497b943d9cf84280f79b65342de15d696964104489ce6f808ddcb3a302ffb90`
+  - `comfy/text_encoders/hpu_qwen35_tpc/__init__.py`: `6055e70f9429138e1e70f8171e18b947243ddd2785eccdf81e1134a6bfa8c86c`
+  - `comfy/text_encoders/hpu_qwen35_tpc/params.h`: `61994ed9bb862af04d00903c99da89e4ed5a67b1f04524b71854e305f37faa18`
+  - `comfy/text_encoders/hpu_qwen35_tpc/glue.cpp`: `be17190e6265fae26c233cfe199cbf7b56cb63e132051dad2e4c0d8196a3e096`
+  - `comfy/text_encoders/hpu_qwen35_tpc/bridge.cpp`: `daf0198ed0716ebb094591ad7f003e165bef6d40b10de2a89cbada20d523b911`
+  - `comfy/text_encoders/hpu_qwen35_tpc/rmsnorm_quant.c`: `b71ec757ad7cb624cf579e7c4fc69a98e33d37c11d4a1e6acae5a64560ad2975`
+  - `comfy/text_encoders/hpu_qwen35_tpc/qwen3vl_qk_norm_rope.c`: `672f501b9c1238af1521eb52ed8ea54ad70e92fa2123e9d433ca29f1e6dffdbb`
+  - `comfy/text_encoders/hpu_qwen35_tpc/qwen3vl_sample_step.c`: `ac3fc60cde0f42e82596233c3dc89ec7e267cae81aaf3f1e5a3d0b3c68ab06be`
+  - `scripts/gaudi/build_qwen35_tpc.py`: `4bb381a1ed28378c0fab2b689a2141186c3685c2af9fe975e98ee7fa83ea4bfd`
+  - `tests-unit/comfy_test/hpu_qwen3vl_decode_test.py`: `9c99c25ed19f2cdb55a619fb3a3b2f0fb4c2055f9f50a4ce9d014db90765c45f`
+
+### 1.2 上一轮验收交付记录（Qwen-Image 2.1 编辑工作流 P0 + P1，提交 `32d3c526`）
 
 - **状态**：`accepted_committed`（已于 2026-11-29 通过人工验收并提交推送；基线 `0deb7f3eb9ce91a14b81744bbeba36a77f686af7` → 产品提交 `32d3c526b86d1bacb29c0f33988a62b6a70c6cb4`）
 - **核心改动**：
@@ -59,7 +85,8 @@
 | 11-23 | `f4746b31` | Qwen2.1 BF16 DiT 多分辨率优化 | 0-VLM 原地 RMW `qwen_expmax_bf16` (`sym4`) + 多块 K Flash-RMW + 3 段 BF16 块级融合 | 2/3/4MP 8 步 DiT `16.83/33.88/54.02 → 10.46/18.86/28.16 s`（`1.61–1.92×`，5MP `41.12 s`），4MP 显存 `-60.5 GiB` | [QWEN21_DIT](optimization/QWEN21_DIT.md) |
 | 11-25..26 | `72ff96aa` | Wan 2.2 VAE TPC-C & T2I PE 升级 | 2 枚 0-VLM VAE TPC 核 + 零 8D 置换重写 + BF16 工作流 PE 切 FP8+MTP | 2MP/4MP VAE `1,098/2,189 → 415.6/892.2 ms`（`2.64×/2.45×`），FP32 PSNR `55.15→57.63 dB`；8189 BF16 整图 `17.56→14.77 s`（显存 `-7.3 GiB`） | [VAE_WAN22](optimization/VAE_WAN22.md) |
 | 11-26 | `6c980e93` → `72eef976` | Qwen2.1 FP8 DiT Phase-2 & Phase-3 | 5 枚 0-spill FP8 DiT TPC 核 + 多块 K FP8 `P×V` RMW SRAM；P3 以 0-LUT 解锁 27 KiB VLM（`k_pad≤14336`）+ 直接 `u8` FP8 编码/精确求和 + `256` 对齐（3MP 1 块 / 5MP 2 块） | 2/3/4/5MP 8 步 DiT 降至 **`6.59/11.36/17.47/26.01 s`**（较原 FP8 `1.36–1.71×`，较 BF16 `1.58–1.66×`），2MP MME `>50%`，3/4MP MME 活跃 `87%`，PSNR 反升 `29.27→30.53 dB` | [QWEN21_DIT](optimization/QWEN21_DIT.md) |
-| 11-28..29 | `0deb7f3e` → **`32d3c526`** | Qwen2.1 编辑流 P0 + P1（Vision/CLIP/Prefix Fill） | `Qwen35VisionModel` BF16+零同步插值+原生 RoPE+`FusedSDPA`；`Qwen3VL` LLM BF16+零掩码原生 GQA 因果 `FusedSDPA`+切片 DeepStack；`TextEncodeQwenImage21` 跨 pos/neg Vision 复用；DiT Step-0 去重 `adaln`+文本段 `FusedSDPA`+图像段 BF16/FP8 RMW SRAM+FP8 QKV 共享量化 | 8189 `TextEncodeQwenImage21` `res=0` `7.51→2.06 s`（`3.65×`）、`res=1024` `0.63 s`（`11.9×`）；PE i2i Vision `2.46→0.96 s`（`2.56×`）；BF16/FP8 DiT `res=0` Step-0 `2.76→1.90 s` / `1.88→1.29 s`（A/A `MAE=0`，10 组动态 `prefix_len` 0 告警） | [QWEN21_DIT](optimization/QWEN21_DIT.md) |
+| 11-28..29 | `0deb7f3e` → `32d3c526` | Qwen2.1 编辑流 P0 + P1（Vision/CLIP/Prefix Fill） | `Qwen35VisionModel` BF16+零同步插值+原生 RoPE+`FusedSDPA`；`Qwen3VL` LLM BF16+零掩码原生 GQA 因果 `FusedSDPA`+切片 DeepStack；`TextEncodeQwenImage21` 跨 pos/neg Vision 复用；DiT Step-0 去重 `adaln`+文本段 `FusedSDPA`+图像段 BF16/FP8 RMW SRAM+FP8 QKV 共享量化 | 8189 `TextEncodeQwenImage21` `res=0` `7.51→2.06 s`（`3.65×`）、`res=1024` `0.63 s`（`11.9×`）；PE i2i Vision `2.46→0.96 s`（`2.56×`）；BF16/FP8 DiT `res=0` Step-0 `2.76→1.90 s` / `1.88→1.29 s`（A/A `MAE=0`，10 组动态 `prefix_len` 0 告警） | [QWEN21_DIT](optimization/QWEN21_DIT.md) |
+| 12-03..05 | `32d3c526` → **`11dcfcc6`** | Qwen3-VL-8B FP8 & BF16 HPU 解码适配 | 6 层模块化静态编译 + 8 步片上批量环 + 按需连续增长分桶 KV + 步级共享 `attn_mask` + `FusedSDPA("fp32")`；新增 2 核 TPC-C（`qwen3vl_qk_norm_rope`、`qwen3vl_sample_step`）与 `rmsnorm_quant` `store_norm=2` 纯 BF16 路径（库升至 29 核）；`llama.py` 预填充 `past_len==0` 走原生 RoPE/`FusedSDPA` 与共享 FP8 量化 | WF#11 FP8 解码 `3.95→169.4 tok/s`（**`42.9×`**，短 prompt `176.3`，8189 整图 `8.06 s`）；BF16 `5.95→122.6 tok/s`（**`20.6×`**，短 prompt `127.4`，`1.931 TB/s` 占峰值 `77.9%`，8189 整图 `6.87 s`）；BMON 零溢写、贪婪 `32/32` 精确一致 | [TEXT_DECODE_MTP](optimization/TEXT_DECODE_MTP.md) |
 
 ---
 

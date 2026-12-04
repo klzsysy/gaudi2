@@ -1,10 +1,10 @@
 # Gaudi2 TPC-C、Synapse RMW SRAM 与编译工程手册
 
-本文沉淀在单卡 **Gaudi2 HL-225 / Habana 1.24.2** 上手写 **27 枚生产级 TPC-C 内核**、构建 **公开 Synapse C API RMW 片上 SRAM 流水** 以及调优 **PyTorch `torch.compile(backend="hpu_backend")`** 过程中经实机验证的硬规律、反直觉陷阱与外部源码参考。适合作为后续任何新模型优化的直接查表手册。
+本文沉淀在单卡 **Gaudi2 HL-225 / Habana 1.24.2** 上手写 **29 枚生产级 TPC-C 内核**、构建 **公开 Synapse C API RMW 片上 SRAM 流水** 以及调优 **PyTorch `torch.compile(backend="hpu_backend")`** 过程中经实机验证的硬规律、反直觉陷阱与外部源码参考。适合作为后续任何新模型优化的直接查表手册。
 
 ---
 
-## 1. 生产 27 核 Gaudi2 TPC-C 算子库总览
+## 1. 生产 29 核 Gaudi2 TPC-C 算子库总览
 
 构建入口：`ComfyUI-Gaudi` 的 `scripts/gaudi/build_qwen35_tpc.py`（由 `./init-hpu.sh` 编译为 `build/hpu/libcomfy_qwen35_tpc.so` 与 `comfy_qwen35_tpc_bridge.so`，`COMFY_HPU_DISABLE_QWEN35_TPC=1` 可整体无损回退）。源码位于 `comfy/text_encoders/hpu_qwen35_tpc/`。
 
@@ -43,6 +43,15 @@
 | 25 | `qwen_v_quant_fp8.c` | **0 B VLM**，`96` 头块；融合 prefix V + target V 拼接 + pad + 逐 head 动态 FP8 量化（256 行 `all_lanes` 成对写入） | 32 层总计仅 `2.82–3.25 ms` |
 | 26 | `qwen_hnd_scale_sum_quant.c` | `12 KiB` VLM，32 heads；8× 批量 FP32 `v_scale/sum_in` + `HND→NHD` + 逐行动态 FP8 量化 | 32 层 `8.77 ms`（MME 外露仅 `2.27 ms`） |
 | 27 | `qwen_res_adaln_quant.c` | `8 KiB` VLM，1-pass `sum+sumsq`；融合可选门控残差 + FP32 LN + AdaLN + 逐行动态 FP8 量化 | 32 层 `23.7 ms`（MME 外露仅 `9.36 ms`） |
+
+### 1.4 Qwen3-VL 8B 解码套件（2 新增核 + `rmsnorm_quant` 扩展，提交 `11dcfcc6`）
+| # | 内核源码 | VLM / 关键设计 | 实测效果（36 层 Qwen3-VL-8B 解码） |
+|---:|---|---|---|
+| 28 | `qwen3vl_qk_norm_rope.c` | **0 B VLM / 0 spill**；40 heads（32Q+8K）并行，融合 FP32 Q/K RMSNorm + full-128 split-half RoPE（`pos_i32` 查表）+ `[1,H,rows,128]` 转置 | FP8 & BF16 均省 **`-0.37 ms/tok`** |
+| 29 | `qwen3vl_sample_step.c` | **0 B VLM / 0 spill**；单核无分支 `temp/min_p/top_p/softmax/CDF` 采样 + `pos_i32 + 1`（复用 `topk` 三段核） | FP8 & BF16 均省 **`-0.13 ms/tok`** |
+| *(3 扩展)* | `rmsnorm_quant.c` (`store_norm=2`) | 纯 BF16 融合残差+RMSNorm（跳过 FP8 量化）且 `!add_one` 路径全 FP32 乘权重对齐 `F.rms_norm` | FP8 省 **`-0.99 ms/tok`**，BF16 省 **`-0.43 ms/tok`** |
+
+> **反例归档**：`qwen3vl_gqa_decode_s1/s2`（纯 TPC 向量 Online Flash-Decode）在 `pos=2778` 时陷入 TPC 向量算力瓶颈（反比 MME `FusedSDPA` 慢 **`+3.6 ms/tok`**），改用“按需连续增长分桶 KV + 步级共享 `attn_mask` + MME `FusedSDPA("fp32")`”后全面胜出并删除该两核；`silu_mul_quant` 在 Qwen3-VL `M=1` 解码同样破坏 Synapse MME↔TPC SRAM 捆绑（慢 `+0.11..+0.19 ms/tok`），默认关闭。
 
 ---
 

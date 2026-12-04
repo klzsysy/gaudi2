@@ -2,18 +2,19 @@
 
 面向单卡 **Intel Gaudi2 HL-225**（Habana 1.24.2、PyTorch `2.13.0a0+git2469d18`、eager `PT_HPU_LAZY_MODE=0`）的 ComfyUI 适配、性能优化经验、实测基准数据与失败路径档案。
 
-当前线上服务（地址见本地忽略配置 `deployment/gaudi.env` 中的 `$COMFYUI_URL`，如 `http://<COMFYUI_HOST>:8189`）运行已验收提交 **`72eef976`**（后续编辑流 P0+P1 已升级至 `32d3c526`，详见 [PROGRESS.md](PROGRESS.md)）。继续实机工作前，按 [AGENTS.md](../AGENTS.md) 依次阅读本索引、[当前状态](PROGRESS.md) 与 [环境与模型清单](ENVIRONMENT.md)。
+当前线上服务（地址见本地忽略配置 `deployment/gaudi.env` 中的 `$COMFYUI_URL`，如 `http://<COMFYUI_HOST>:8189`）运行已验收提交 **`11dcfcc6`**（涵盖 Qwen3-VL-8B FP8/BF16 解码适配、编辑流 P0+P1 `32d3c526` 及历次优化，详见 [PROGRESS.md](PROGRESS.md)）。继续实机工作前，按 [AGENTS.md](../AGENTS.md) 依次阅读本索引、[当前状态](PROGRESS.md) 与 [环境与模型清单](ENVIRONMENT.md)。
 
 ---
 
 ## 核心基准速查（最新已验收热态数据）
 
-| 场景 / 组件 | 规格 | 优化前基线 | 当前已验收 (`72eef976`) | 加速比 / 硬件亮点 | 详细数据 |
+| 场景 / 组件 | 规格 | 优化前基线 | 当前已验收 (`11dcfcc6`) | 加速比 / 硬件亮点 | 详细数据 |
 |---|---|---:|---:|---|---|
 | **Qwen-Image 2.1 FP8 DiT** | 2MP (`1088×1920`), 8 步 CFG1.2 | `8.98 s` (独立) / `~10 s` (8189) | **`6.59 s`** (独立) / **`6.44–6.56 s`** (8189) | `1.36×`（较 BF16 `1.59×`），MME 利用率 `>50%`，显存 `-65%` | [QWEN21_DIT](optimization/QWEN21_DIT.md) |
 | **Qwen-Image 2.1 FP8 DiT** | 3MP / 4MP / 5MP, 8 步 CFG1.2 | `17.38 / 29.80 / — s` | **`11.36 / 17.47 / 26.01 s`** | `1.53× / 1.71×`，4MP 冷启 `83.4→19.4 s`，显存 `80.3→11.1 GiB` | [QWEN21_DIT](optimization/QWEN21_DIT.md) |
 | **Qwen-Image 2.1 BF16 DiT** | 2MP / 3MP / 4MP / 5MP, 8 步 | `16.83 / 33.88 / 54.02 / OOM` | **`10.46 / 18.86 / 28.16 / 41.12 s`** | `1.61× / 1.80× / 1.92×`，4MP 显存 `78.9→18.4 GiB`，MME `49–57%` | [QWEN21_DIT](optimization/QWEN21_DIT.md) |
 | **Qwen3.5 9B PE (FP8+MTP)** | 4096 扩写 (`thinking=True`) | `20.92 s` (`100 tok/s`) | **`5.97 s`** (`237–280 tok/s`) | `3.51×`，同 shape 下界 `83.4%`，`4.72 GB/tok`，8189 整图 `32.2→17.1 s` | [TEXT_DECODE_MTP](optimization/TEXT_DECODE_MTP.md) |
+| **Qwen3-VL 8B (FP8 / BF16)** | WF#11 2778-tok 扩写 (`TextGenerate`) | `3.95 / 5.95 tok/s` (`56 / 36 s`) | **`169.4 / 122.6 tok/s`** (`1.89 / 1.99 s`) | **`42.9× / 20.6×`**（短 prompt `176.3 / 127.4 tok/s`），BMON 零溢写，8189 整图 `8.06 / 6.87 s` | [TEXT_DECODE_MTP](optimization/TEXT_DECODE_MTP.md) |
 | **Wan 2.2 / Qwen2.1 VAE** | 2MP / 4MP BF16 解码 | `1,098 / 2,189 ms` | **`415.6 / 892.2 ms`** | `2.64× / 2.45×`，0 ms 冷启，HBM 写 `-78.3%`，PSNR 反升 `+2.48 dB` | [VAE_WAN22](optimization/VAE_WAN22.md) |
 | **MOSS FP8 DiT (V5.5)** | `1088×1936`, 15 步 CFG3.0 | `17.18 s` (DiT) / `18.83 s` (8189) | **`10.95 s`** (DiT) / **`12.33 s`** (8189) | `1.57× / 1.53×`，MME 活跃 `60→76.7%`，显存 `33.0→6.8 GiB` | [MOSS_DIT](optimization/MOSS_DIT.md) |
 | **MOSS BF16 DiT (SFT)** | `1024²`, 25 步 CFG2.5 | `37.92 s` | **`14.13 s`** (缓存整图 `14.39 s`) | `2.68×`，两段静态编译 + 预计算 + BLOCKWISE RoPE + 单 head | [MOSS_DIT](optimization/MOSS_DIT.md) |
@@ -34,7 +35,7 @@
 | 文档 | 核心内容 |
 |---|---|
 | [测量方法、硬件校准与交付流程](optimization/MEASUREMENT.md) | 默认“暂存→部署→验收→提交”流程、AXI BMON 字节校准公式、AIP 功率公式、质量门槛与 12 类测量陷阱 |
-| [Gaudi2 TPC-C / Synapse / 编译工程手册](optimization/GAUDI2_KERNEL_PLAYBOOK.md) | **27 核 TPC-C 总表**、0-LUT 解锁 80 KiB VLM、Synapse 16 MiB 单 `rmw_s` 铁律、何时不要写 TPC、编译/Dynamo 经验及外部参考源码快照 |
+| [Gaudi2 TPC-C / Synapse / 编译工程手册](optimization/GAUDI2_KERNEL_PLAYBOOK.md) | **29 核 TPC-C 总表**、0-LUT 解锁 80 KiB VLM、Synapse 16 MiB 单 `rmw_s` 铁律、何时不要写 TPC、编译/Dynamo 经验及外部参考源码快照 |
 | [运行时、执行模式与故障手册](optimization/RUNTIME.md) | Eager/Lazy/HPUGraph 边界、RMW UAF NaN / `SIGPIPE` / 55s 冷编译 / `uv.toml` / DKMS 等故障根因与修复速查 |
 
 ### 3. 分模块优化数据、硬件计数与淘汰路径
@@ -51,7 +52,7 @@
 
 ## 资产目录与边界
 
-- `evidence/`：40 份与专题文档直接关联的结构化 JSON 验收、计时、BMON 计数与精度证据。
+- `evidence/`：41 份与专题文档直接关联的结构化 JSON 验收、计时、BMON 计数与精度证据。
 - `probes/`：可复现基准、筛选、BMON 采集与审计脚本。
 - `workflows/`：已验证 UI / API 工作流模板。
 - `patches/`：驱动补丁及代表性失败/撤回实现补丁（含 `qwen-d2-withdrawn-2026-11-17.patch`、`moss-gdn-tpc-rejected-2026-11-12.patch` 等）。

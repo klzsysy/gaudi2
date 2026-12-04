@@ -85,7 +85,23 @@
 | **单步整 GDN 扩区 / 未初始化 proj 边界** | 吞吐增但两端 GEMM 舍入致 logits RRMSE `~0.99%`；`hpu.rms_norm` 对 FP64 误差增 `1.71×` | 保留正确舍入边界或走高精度 FP32 TPC 核 |
 | **两阶段精确 top-k / sparse-parent gather / 单行 deferred commit** | 两阶段 top-k 改变 BF16 同分 tie-break；gather `0.183→0.220 ms`；单行 commit 无净收益 | 均淘汰，采用 3 段分块精确 Top-K TPC 核 |
 
+## 5. Qwen3-VL 8B（FP8 Scaled & BF16）HPU 适配与解码优化（2026-12-03，提交 `11dcfcc6`）
+
+针对 `qwen3vl_8b_fp8_scaled.safetensors`（36 层 GQA、`hidden=4096, inter=12288, 32Q/8KV, hd=128`，252 层 `F8_E4M3` + BF16 `lm_head`，无 MTP 权重）与 `qwen3vl_8b_bf16.safetensors` 在 `TextGenerate` 中的严重退化（原 `3.95 / 5.95 tok/s`，原因：无 `torch.compile`、动态 KV 切片每步变 shape、eager `head_dim=128` RoPE、`readback_size=1` 每步同步及 252 个 eager FP8 Linear）：
+
+- **架构实现**（`comfy/text_encoders/hpu_qwen3vl.py`、`qwen3vl.py`、`llama.py`）：
+  1. **模块化编译 + 8 步片上批量环**：6 层/段（共 7 recipes/tok），`pos_i32`/`tok_buf`/`ring_toks[16]`/`pen_mask_u8` 全部驻留设备端，零步间 CPU 同步。
+  2. **按需连续增长分桶 KV 缓存 + 共享 `attn_mask` + MME `FusedSDPA("fp32")`**：首分配 `align256(prompt_len + 512)`（WF#11 2778-tok 仅 `3328` 而非 `6898`），超长生成时连续拷贝扩充（`+1024`）且依赖 `mark_dynamic(kc, 2)` 实现零重编译；全 36 层共享每步 1 次计算的 `attn_mask`。
+  3. **净胜 TPC 组合（实测消融筛选）**：启用 `rmsnorm_quant`（FP8 `store_norm=0` `-0.99 ms/tok`；BF16 `store_norm=2` `-0.43 ms/tok`，`!add_one` 全 FP32 权重乘对齐 `F.rms_norm`）+ `qwen3vl_qk_norm_rope`（`-0.37 ms/tok`）+ `topk` + `qwen3vl_sample_step`（`-0.13 ms/tok`）；默认关闭 `silu_mul_quant`（保留 Synapse MME↔TPC SRAM 捆绑），删除算力受限的纯 TPC `gqa_decode`。
+  4. **预填充优化**：`llama.py` `past_len == 0` 启用原生 RoPE + `FusedSDPA`，并在 Q/K/V 与 gate/up 共享一次动态 FP8 输入量化。
+
+| 模型 | 原 eager 基线 | WF#11 (`pos=2778, cap=3328`) | 短 prompt (`cap=768`) | M=1 Linear 硬件上限 | 32 端口 AXI BMON 读/写 & 带宽 | 8189 整图热态 / `TextGenerate` | 精度（贪婪 / TF Top-1） |
+|---|---:|---:|---:|---:|---|---|---|
+| **`qwen3vl_8b_fp8_scaled`** | `3.95 tok/s` (`56.0 s`) | **`169.4 tok/s`** (`5.903 ms`, **`42.9×`**) | **`176.3 tok/s`** (`5.671 ms`, **`89.5%`**) | `197.1 tok/s` (`5.074 ms`) | `8.672 / 0.013 GB/tok`（理论 `8.681 GB`），**`1.496 TB/s`**，MME `70.8%` / TPC `8.4%` | **`8.06 s`**（508 tok **`165.1 tok/s`**，峰 `167.7`） | `32/32` 精确 / `31/31` |
+| **`qwen3vl_8b_bf16`** | `5.95 tok/s` (`36.0 s`) | **`122.6 tok/s`** (`8.156 ms`, **`20.6×`**) | **`127.4 tok/s`** (`7.851 ms`, **`90.7%`**) | `140.5 tok/s` (`7.120 ms`) | `15.553 / 0.013 GB/tok`（理论 `15.630 GB`），**`1.931 TB/s`**（`77.9%` 峰值），MME `88.1%` / TPC `4.4%` | **`6.87 s`**（219 tok **`117.9 tok/s`**，稳态 `121.7`） | `32/32` 精确 / `31/31` (`cos≥0.9984`) |
+
 ## 证据入口
+- Qwen3-VL 8B FP8 & BF16 解码适配（提交 `11dcfcc6`）：[qwen3vl-decode-audit-2026-12-03.json](../evidence/qwen3vl-decode-audit-2026-12-03.json)
 - PE+MTP M2 & M3：[qwen-pe-mtp-m2-2026-11-19.json](../evidence/qwen-pe-mtp-m2-2026-11-19.json) · [qwen-pe-mtp-m3-2026-11-19.json](../evidence/qwen-pe-mtp-m3-2026-11-19.json)
 - 单 token 根因、执行验证与 55s 修复：[qwen21-bf16-single-token-2026-11-15.json](../evidence/qwen21-bf16-single-token-2026-11-15.json) · [qwen21-decode-root-cause-2026-11-15.json](../evidence/qwen21-decode-root-cause-2026-11-15.json) · [qwen21-execution-2026-11-15.json](../evidence/qwen21-execution-2026-11-15.json) · [qwen80-pe-execution-2026-11-16.json](../evidence/qwen80-pe-execution-2026-11-16.json) · [qwen-decode-startup-fix-2026-11-17.json](../evidence/qwen-decode-startup-fix-2026-11-17.json)
 - MOSS 早期 GDN / RoPE：[moss-bf16-next-2026-11-11.json](../evidence/moss-bf16-next-2026-11-11.json) · [moss-quality-preserving-2026-11-12.json](../evidence/moss-quality-preserving-2026-11-12.json) · [moss-three-stage-2026-11-13.json](../evidence/moss-three-stage-2026-11-13.json)
