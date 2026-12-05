@@ -13,6 +13,7 @@
 | [comfyui-hpu/README.md](comfyui-hpu/README.md) | **ComfyUI Gaudi2 优化知识库总入口**（最新全量性能速查表与按专题导航） |
 | [comfyui-hpu/PROGRESS.md](comfyui-hpu/PROGRESS.md) | 当前线上已验收状态、全历史优化里程碑总表、剩余机会与失败候选重测条件 |
 | [comfyui-hpu/ENVIRONMENT.md](comfyui-hpu/ENVIRONMENT.md) | 服务器目录约束、`init-hpu.sh`/`start-hpu.sh` 运维、模型存储清单与复现命令 |
+| [vllm-hpu/README.md](vllm-hpu/README.md) | **Gaudi2 LLM 推理（vLLM / Qwen 系列）知识库入口**（含 [框架选型调查](vllm-hpu/FRAMEWORK_EVALUATION.md)、[Qwen4-35B-A3B 适配计划](vllm-hpu/QWEN4_35B_A3B_ADAPTATION_PLAN.md) 与 [实机优化基准](vllm-hpu/BENCHMARKS.md)） |
 | [gaudi2-hardware.md](gaudi2-hardware.md) | Gaudi2 HL-225 实测硬件边界（MME/TPC/HBM/SRAM/VLM、FP8 范围、原生 INT8 MME 阴性结论） |
 | [Qwen-Image-2.1-Turbo/README.md](Qwen-Image-2.1-Turbo/README.md) | 独立 Diffusers 流程在 Gaudi2 上运行 `Qwen-Image-2.1-Turbo` 的实数域 RoPE 补丁与指南 |
 | [AGENTS.md](AGENTS.md) | 优化交付流程（暂存 → 部署验证 → 人工验收 → 提交）与仓库/服务器操作边界 |
