@@ -2,7 +2,7 @@
 
 更新于 2026-12-05（Asia/Shanghai）。本计划面向在单卡 **Intel Gaudi2 HL-225（96 GiB HBM2E + 修复恢复后的 96 GiB Host RAM + PCIe Gen4 x16 + 2.9 TB 企业级 PCIe 4.0 NVMe）** 环境下，基于 **`vLLM + vllm-project/vllm-gaudi`** 完整适配并充分发挥 Gaudi2 硬件性能地运行 **`Qwen/Qwen4-35B-A3B`**（含纯文本、128K–1M 长上下文、多模态 Vision 与 MTP 投机解码）。
 
-> **实施进展更新（2026-12-05）**：主机内存已修复恢复至 `94 GiB`，**Phase 0–3（无损 BF16 主干 + Host RAM PLE + 零拷贝 MoE Gather + 融合 HyperConnection + 编译态 QSA 原地写 + 64K 长上下文 + 全量多模态 Vision + OpenAI Tool/Reasoning 服务）已全部实现并在单卡 Gaudi2 HL-225 实机部署验证通过**（实测 BS=1 **`40.84 tok/s`**、BS=16 **`280.34 tok/s`**、53K Prefill **`3,964 tok/s`**、4K–56K NIAH **100%**、64K 并发 **`7.67×–7.92×`**）。详尽实机数据、微基准与踩坑复盘见 [BENCHMARKS.md](BENCHMARKS.md)。当前状态：`deployed_awaiting_human_acceptance`。
+> **实施进展更新（2026-12-08）**：**本计划已全部落地并演进至 Phase 8**（已通过人工验收并提交：**`vllm-gaudi@ebabe124`**，状态 `accepted_committed`，线上 `:8000` 原生 1M 服务运行中）。实机成果已大幅超越原计划目标：**19 枚原生 Gaudi2 TPC-C 算子 + 20.5B Safe FP8 PLE 全常驻 HBM（Host RAM 仅 `7.2 GiB`）+ 原生 1M 上下文（`1,283,365` KV tokens）+ 1L MTP `K=2` 异步投机解码 + `BS=1` `150–180 tok/s` / `BS=8` `421.8 tok/s` / `BS=12` `470.0 tok/s` + 8K–262K Prefill `9,751–5,844 tok/s` + `C=1/2/4/8 × 8K–262K` `24/24` 100% 零失败 + 135K/534K NIAH 100% 命中**。本文保留原始 Roofline 建模与源码差距审计；提炼后的可复用优化经验见 **[OPTIMIZATION_PLAYBOOK.md](OPTIMIZATION_PLAYBOOK.md)**，全阶段实测数据见 **[BENCHMARKS.md](BENCHMARKS.md)**。
 
 > **双轨演进核心策略（96 GiB HBM + 96 GiB RAM 兼得无损快速落地与极限性能）**：
 > - **Phase 1–3 主力落地（方案 1 — 无损 BF16 主干 + Host RAM PLE）**：利用恢复后的 `96 GiB` 主机内存，将 **20.5B BF16 PLE N-gram 表（`38.15 GiB`）放入 Host Pinned RAM**（仍留 `~54 GiB` 给 OS + vLLM + Habana Synapse 编译器），**原版 BF16 主干（`66.09 GiB` 不含 MTP / `67.74 GiB` 含 MTP）常驻 96 GiB HBM**，剩余 **`~19–22 GiB` HBM**（足以支撑单路 `512K–768K` 或 `6–8` 路 `128K` 并发）。零量化损失、最快跑通，且由精确 Roofline 证实：`BS=1` 单路延迟与官方 FP8 仅差 **8%**。

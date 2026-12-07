@@ -2,7 +2,7 @@
 
 本仓库用于沉淀单卡 **Intel Gaudi2（HL-225）** 的模型适配、底层性能优化经验、校准硬件基准数据、失败路径复盘及可复现测试资产（验证环境：Habana 1.24.2、PyTorch `2.13.0a0+git2469d18`、eager `PT_HPU_LAZY_MODE=0`）。
 
-- **仓库定位与分工**：本仓库集中存放硬件能力核验、优化专题文档、工程手册、结构化硬件证据（`evidence/`）、探针脚本（`probes/`）、工作流模板（`workflows/`）与代表性补丁（`patches/`）；ComfyUI 产品代码、便携脚本与单元测试位于独立的 `ComfyUI-Gaudi` 仓库。
+- **仓库定位与分工**：本仓库集中存放硬件能力核验、优化专题文档、工程手册、结构化硬件证据（`evidence/`）、探针脚本（`probes/`）、工作流模板（`workflows/`）与代表性补丁（`patches/`）；产品代码、便携脚本与单元测试分别位于独立的 **`ComfyUI-Gaudi`** 与 **`vllm-gaudi`** 仓库。
 
 ---
 
@@ -13,7 +13,7 @@
 | [comfyui-hpu/README.md](comfyui-hpu/README.md) | **ComfyUI Gaudi2 优化知识库总入口**（最新全量性能速查表与按专题导航） |
 | [comfyui-hpu/PROGRESS.md](comfyui-hpu/PROGRESS.md) | 当前线上已验收状态、全历史优化里程碑总表、剩余机会与失败候选重测条件 |
 | [comfyui-hpu/ENVIRONMENT.md](comfyui-hpu/ENVIRONMENT.md) | 服务器目录约束、`init-hpu.sh`/`start-hpu.sh` 运维、模型存储清单与复现命令 |
-| [vllm-hpu/README.md](vllm-hpu/README.md) | **Gaudi2 LLM 推理（vLLM / Qwen 系列）知识库入口**（含 [框架选型调查](vllm-hpu/FRAMEWORK_EVALUATION.md)、[Qwen4-35B-A3B 适配计划](vllm-hpu/QWEN4_35B_A3B_ADAPTATION_PLAN.md) 与 [实机优化基准](vllm-hpu/BENCHMARKS.md)） |
+| [vllm-hpu/README.md](vllm-hpu/README.md) | **Gaudi2 LLM 推理（vLLM / Qwen 系列）知识库入口**（含 [框架选型调查](vllm-hpu/FRAMEWORK_EVALUATION.md)、[Qwen4-35B-A3B 适配计划](vllm-hpu/QWEN4_35B_A3B_ADAPTATION_PLAN.md)、**[vLLM 优化工程手册](vllm-hpu/OPTIMIZATION_PLAYBOOK.md)** 与 [实机优化基准](vllm-hpu/BENCHMARKS.md)） |
 | [gaudi2-hardware.md](gaudi2-hardware.md) | Gaudi2 HL-225 实测硬件边界（MME/TPC/HBM/SRAM/VLM、FP8 范围、原生 INT8 MME 阴性结论） |
 | [Qwen-Image-2.1-Turbo/README.md](Qwen-Image-2.1-Turbo/README.md) | 独立 Diffusers 流程在 Gaudi2 上运行 `Qwen-Image-2.1-Turbo` 的实数域 RoPE 补丁与指南 |
 | [AGENTS.md](AGENTS.md) | 优化交付流程（暂存 → 部署验证 → 人工验收 → 提交）与仓库/服务器操作边界 |
@@ -25,7 +25,8 @@
 深入查阅硬件工程经验与模型实测数据时，可直接从以下专题进入：
 
 - **底层工程与测量方法**
-  - [Gaudi2 TPC-C / Synapse RMW / 编译工程手册](comfyui-hpu/optimization/GAUDI2_KERNEL_PLAYBOOK.md)：27 枚生产 TPC-C 核总表、0-LUT 解锁 80 KiB VLM、Synapse 16 MiB 单 `rmw_s` 铁律、避免破坏 MME↔TPC SRAM 捆绑原则及外部参考源码快照。
+  - [Gaudi2 TPC-C / Synapse RMW / 编译工程手册](comfyui-hpu/optimization/GAUDI2_KERNEL_PLAYBOOK.md)：ComfyUI 29 枚生产 TPC-C 核总表、0-LUT 解锁 80 KiB VLM、Synapse 16 MiB 单 `rmw_s` 铁律、避免破坏 MME↔TPC SRAM 捆绑原则及外部参考源码快照。
+  - [Gaudi2 vLLM / 混合 MoE 优化工程手册](vllm-hpu/OPTIMIZATION_PLAYBOOK.md)：vLLM 19 枚生产 TPC-C 核（与 ComfyUI 合计 **48 核**）与单文件代理构建、256E MoE 三段路由、双精度标量 FP8、原生 1M 长上下文、页缓存驱逐 Recipe 修复及高并发防碎块调度经验。
   - [性能测量、硬件校准与交付规范](comfyui-hpu/optimization/MEASUREMENT.md)：AXI 返回 beat BMON 字节校准公式、`hl-smi utilization.aip` 功率公式、四维效率口径与 12 类测量陷阱。
   - [运行时与故障定位手册](comfyui-hpu/optimization/RUNTIME.md)：Eager/Lazy/HPUGraph 边界，以及 RMW 异步 UAF NaN、`SIGPIPE`、55s 动态容量冷编译、ComfyUI-Manager `uv.toml` 防护等故障根因速查。
 - **分模型优化数据与淘汰路径**
@@ -42,6 +43,8 @@
 | **Qwen-Image 2.1 FP8 DiT** | 2MP / 3MP / 4MP（8 步 CFG1.2） | `8.98 / 17.38 / 29.80 s` → **`6.59 / 11.36 / 17.47 s`** | `1.36–1.71×`（较 BF16 快 `1.59–1.66×`），4MP 显存 `-86%`、冷启 `4.3×`，PSNR 反升 `+1.26 dB` |
 | **Qwen-Image 2.1 BF16 DiT** | 2MP / 3MP / 4MP（8 步 CFG1.2） | `16.83 / 33.88 / 54.02 s` → **`10.46 / 18.86 / 28.16 s`** | `1.61–1.92×`（5MP `41.12 s`），4MP 显存 `-60.5 GiB`，MME 占空比 `80–82%` |
 | **Qwen3.5 9B PE（FP8+MTP）** | 4096 自然扩写（`thinking=True`） | `20.92 s` (`100 tok/s`) → **`5.97 s`** (`237–280 tok/s`) | `3.51×`，同 shape 下界效率 `83.4%`，`4.72 GB/tok`，8189 整图 `32.2 → 17.1 s` |
+| **Qwen3-VL 8B（FP8 / BF16）** | WF#11 2778-tok 扩写（已验收 `11dcfcc6`） | `3.95 / 5.95` → **`169.4 / 122.6 tok/s`** | **`42.9× / 20.6×`**（BF16 持续 `1.931 TB/s`），BMON 零溢写，贪婪 `32/32` 精确一致 |
+| **Qwen4-35B-A3B（vLLM, 1M）** | 1M 原生上下文 + `C=1..8 × 8K–262K`（已验收 `ebabe124`） | Eager `1.78 tok/s` → **`BS=1 150–180 / BS=12 470.0 tok/s`**；Prefill **`9,751 tok/s`** | **19 核 TPC-C** + `24/24` 并发零失败（`C=8 8K` `4.09×`）、Host RAM `7.2 GiB`、135K/534K NIAH 100% |
 | **Wan 2.2 / Qwen2.1 VAE** | 2MP / 4MP BF16 解码 | `1,098 / 2,189 ms` → **`415.6 / 892.2 ms`** | `2.64× / 2.45×`，0 ms 冷启，HBM 写 `-78.3%`，对 CPU FP32 PSNR 反升 `+2.48 dB` |
 | **MOSS FP8 DiT（V5.5）** | `1088×1936`（15 步 CFG3.0） | `17.18 s` (DiT) / `18.83 s` (8189) → **`10.95 / 12.33 s`** | `1.57× / 1.53×`，MME 活跃 `60 → 76.7%`，显存 `-79%`，47/47 压测零 NaN |
 

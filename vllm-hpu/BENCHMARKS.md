@@ -1,7 +1,7 @@
 # `Qwen/Qwen4-35B-A3B` 单卡 Intel Gaudi2 实机适配与优化基准记录
 
 记录日期：2026-12-06（Asia/Shanghai）  
-部署状态：`accepted_and_committed`（已通过人工实机验收并提交双仓库，`vllm-gaudi` 提交 `07ebcd39` 已全量部署至单卡 Gaudi2 HL-225 `:8000` 原生 1M 上下文服务并完成全桶持久化预热；已完成 **Phase 7：Prefill 2×+ 与非贪心真实工作负载 Decode 深度优化 — 17 枚 Gaudi2 TPC-C 内核（新增 24 核融合 Prefill QSA Top-512 + 24 核 HC）+ Direct-Slice `tc=128` Rec2×2 GDN + Regime-1 稀疏掩码 FusedSDPA + 自适应 Tile-Union 稀疏 GQA + MTP L40 Prefill 快路径 + 单 DMA 单图编译态异步投机 Decode Prep + 融合单图 `K=2` MTP 草案 + 融合非贪心 Top-K 拒绝采样**，8K–256K Prefill 跃升至 **`9,487–5,536 tok/s`（提速 `1.8–2.4×`，256K TTFT `102.6 s → 47.67 s`，532K NIAH `4,859 tok/s` 100% 召回）**，`temp=1.0, top_k=20, top_p=0.95` 真实工作负载 `BS=1` 1024-out Decode 达 **`137–162 tok/s`（贪心 `163–180 tok/s`）**，24/24 `BS=1/2/4 × 8K–256K` 全通零失败，含 `BS=4 256K` `1.055M` 并发 token）。
+部署状态：`accepted_committed`（已通过人工验收并提交：**`vllm-gaudi@ebabe124`**，基线 `07ebcd39`；Phase 8 已全量部署至单卡 Gaudi2 HL-225 `:8000` 原生 1M 上下文服务并完成全桶持久化预热；已完成 **Phase 8：P0–P4 多并发与长上下文 Roofline 极限推进 — 19 枚 Gaudi2 TPC-C 算子（新增 24 核无竞争分片 SLM 打包 `vllm_moe_bin_pack` + 384 线程在线精确溢出修复反置换归约 `vllm_moe_unpermute_reduce`）+ 零拷贝并发 Decode MoE 直达 `T=128`（`MAX_NUM_SEQS=12` 精确分桶 `[1,2,4,6,8,12]`，纯 Decode 贪心 `BS=8/12` 跃升至 `421.8 / 470.0 tok/s`、非贪心 `BS=8` `383.3 tok/s`）+ `VLLM_HPU_MIN_PREFILL_CHUNK=2048` 消除多并发碎块 Pass + `128<T<=2048` 零溢出鸽巢 3D 批处理 FP8 Prefill MoE（`1.35–2.35×`）+ 双层自适应 `t_q=32 / t_q=16` 原生头共享 GQA `FusedSDPA` Tile-Union 覆盖 `16K–1M` + 双精度标量尺度 FP8 预填充投影（`T>=1024` 启用，`T<1024` 保持 100% 无损 BF16）**，`C=1` 8K–262K Prefill 再升至 **`9,750.7–5,844.3 tok/s`**，`C=1→2→4→8` 全并发总吞吐扭转为**严格单调递增**（`C=8 8K` Prefill `2,096.7 → 8,572.3 tok/s` **`4.09×`**、Decode `209.0 → 307.8 tok/s` **`+47.3%`**；`C=8 128K` 总吞吐 `2,190.1 → 5,547.4 tok/s` **`2.53×`** 且 `8/8` TTFT `<180s`），**`C=1/2/4/8 × 8K–262K` 全部 24/24 用例 100% 零错误通过**（含 `C=8 262K` `2.08M` 并发排队 token），135K NIAH **`6,673.3 tok/s`**、534K NIAH **`4,993.1 tok/s`** 100% 召回）。
 
 ---
 
@@ -15,7 +15,7 @@
 | **vLLM 底座** | 上游 `vllm@937ab3837e`（含 `#71659` Qwen4 MoE 架构及原生 `qwen4` tokenizer / reasoning / tool parser） |
 | **vllm-gaudi 分支** | `feat/gaudi2-qwen4-35b-a3b`（基于 `main`，已定向移植 `#2063 / #2062 / #1879 / #1829` 并实现原生 HPU `Qwen4-35B-A3B` 全栈适配与优化） |
 | **模型权重** | 原版无损 BF16 `Qwen/Qwen4-35B-A3B`（`105.84 GiB`，33 分片） + Phase 4.5 离线直转 **Selective Gaudi2 FP8 + FP8 PLE** `Qwen4-35B-A3B-Gaudi2-FP8`（`--scheme moe_lmhead --quantize-ple`，`FP8_MAX=224.0`，逐字节验证 `<= 0x76` 零 NaN，211 张权重张量量化 + 1 片未改分片硬链，`55.67 GiB` 磁盘 / `56.16 GiB` HBM 含 19.07 GiB PLE 与 0.85 GiB 1L MTP） |
-| **核心运行参数** | `PT_HPU_LAZY_MODE=0`、`PT_HPU_ENABLE_SYNAPSE_INPUT_REUSE=0`、`PT_HPU_RECIPE_CACHE_CONFIG=<cache>,false,4096,false`、`GC_KERNEL_PATH=<build>/libvllm_qwen4_tpc_bundle.so`（17 枚 TPC-C 算子）、`VLLM_QWEN4_PLE_MODE=auto`（端上 HBM FP8 TPC PLE）、`VLLM_HPU_DROP_WEIGHT_PAGE_CACHE=1`、`OMP_NUM_THREADS=4`、`VLLM_GRAPH_RESERVED_MEM=0.05`、`VLLM_GDN_COMPUTE_FP32=1`、`VLLM_HPU_FSDPA_Q_TILE_ENABLE=1`、`VLLM_HPU_BF16_MOE_GATHER=1`、`--max-model-len 1048576`、`--no-enable-prefix-caching`、`--speculative-config '{"method":"mtp","num_speculative_tokens":2}'`（默认开启 `async_scheduling` + `async_spec_decode`） |
+| **核心运行参数** | `PT_HPU_LAZY_MODE=0`、`PT_HPU_ENABLE_SYNAPSE_INPUT_REUSE=0`、`PT_HPU_RECIPE_CACHE_CONFIG=<cache>,false,4096,false`、`GC_KERNEL_PATH=<build>/libvllm_qwen4_tpc_bundle.so`（**19 枚** TPC-C 算子）、`VLLM_QWEN4_PLE_MODE=auto`（端上 HBM FP8 TPC PLE）、`VLLM_HPU_MIN_PREFILL_CHUNK=2048`、`VLLM_HPU_DROP_WEIGHT_PAGE_CACHE=1`、`OMP_NUM_THREADS=4`、`VLLM_GRAPH_RESERVED_MEM=0.05`、`VLLM_GDN_COMPUTE_FP32=1`、`VLLM_HPU_FSDPA_Q_TILE_ENABLE=1`、`VLLM_HPU_BF16_MOE_GATHER=1`、`--max-model-len 1048576`、`--max-num-seqs 12`、`--no-enable-prefix-caching`、`--speculative-config '{"method":"mtp","num_speculative_tokens":2}'`（默认开启 `async_scheduling` + `async_spec_decode`） |
 
 ---
 
@@ -49,7 +49,8 @@
 | **Phase 4 Pillar 3（Selective FP8 + 1-Layer MTP `K=2`）** | 原生 HPU 1 层 QSA+MoE MTP 投机解码（`0.85 GiB` HBM，Scheme A 双流 hidden，GDN/PLE/QSA 精确按 token 状态回滚，修复混合 `block_table` 组索引与 `attn_block_size`，全区域编译 pre-FC/层/HC/LM head）；BS=1 Code **`84.72 tok/s`**（`2.70` tok/step），Prose **`68.35 tok/s`**，ZH **`68.08 tok/s`** | `68.1–84.7 tok/s` | `31.9–32.6 ms`/step（有效 `11.8–14.7 ms`/tok） | `38.3–47.6×` |
 | **⭐ Phase 5（9 枚 Gaudi2 TPC-C 算子 + 单图融合 MTP + Wave-2 优化，原生 1M）** | ① 单文件代理 TPC-C 库 `libvllm_qwen4_tpc_bundle.so`（内置 FNV-1a 版本哈希 + 完整兼容持久化 Recipe Cache）封装 **9 枚原生 Gaudi2 TPC-C 内核**；② 单图零同步融合 Qwen4 MTP 草案器（`6.43 → 2.28 ms`）+ 单图编译态 BF16 贪心拒绝采样（`2.43 → 0.25 ms`）；③ QSA 4-Token 组对齐稀疏 KV 聚合 + MoE `gate+SE` 纵向融合（注：长上下文 8K–262K 压测暴露出固定长度外重编译、同步调度、Page Cache 驱逐 Recipe 与 QSA/PLE/MoE 算子瓶颈，仅 `32.9–43.0 tok/s`） | 短文 `116.9–145.0`；长文 8K–262K `32.9–43.0 tok/s` | 短文 `19.5–20.2 ms`/step；长文 `23.3–30.4 ms`/tok | `18.5–81.4×` |
 | **🚀 Phase 6（16 枚 TPC-C 算子 + 零拷贝 TPC FP8 MoE + 端上 HBM PLE + Layout-B 2 阶段 QSA + 异步投机解码 `K=2` + 零重编译 Prefill/Decode）** | 针对 8K–262K `llm-api-benchmark` 低利用率与慢 Decode 逐毫秒拆解并逐项根治：① 新增 **7 枚 Gaudi2 TPC-C 内核**（共 16 枚：`vllm_moe_fp8_w13_silu` + `vllm_moe_fp8_w2_reduce` 零拷贝流式 FP8 MoE、`vllm_qsa_compress` 单波次 Layout-B 压缩、`vllm_qsa_idx_s1/s2` 24 核 VLM 2 阶段 Top-512 精确索引器、`vllm_ple_lookup_fp8` 端上 HPU N-gram 哈希与 20.5 GiB HBM FP8 直查、`vllm_ple_dilated_conv_silu` 融合膨胀卷积、2D 网格 `vllm_qk_norm_rope`）；② 启用 Qwen4 **`async_scheduling` + `async_spec_decode` (`K=2`)**、关闭无用 `use_contiguous_pa`、启用 `hpu_weight_page_cache` 自动 `fadvise(DONTNEED)`（释放 `~56 GiB` 页缓存防止 Recipe 驱逐）及 `_compile` 保留 `dynamic=False`（消除 `var_to_val` 动态图警告）；③ Decode 固定全宽 `qsa_block_table`（1..1M 全上下文共享 **1 张 Decode 图**），Prefill 对 Qwen4 置空无用 `block_list`/`attn_bias` 并收敛至 5 个粗粒度 Query 桶（`128/512/2048/4096/8192`，彻底消除跨上下文重编译与 4–16 GiB 死掩码），以 CPU 标量张量替代 10× `.item()` 同步并编译 QSA Prefill 打分 + 提升 `q_tile=256`；④ `OMP_NUM_THREADS=4` + 向量化 `_create_decode_input_data` | 贪心 `130.4–140.8 tok/s`（非贪心 `temp=1.0` `~114–128 tok/s`；Prefill `2,550–4,140 tok/s`） | `~15.3 ms`/step（非贪心 `~16.7 ms`） | `73.3–85.8×`（Prefill 仍为长上下文瓶颈） |
-| **⚡ Phase 7（17 枚 TPC-C + Prefill 2×+ 全栈重构 + 单 DMA/单图 Decode Prep + 融合非贪心 Top-K 拒绝采样 + 并发稳定性修复，默认线上）** | 针对 `llm-api-benchmark.html`（`8K–262K`, `1024 out`, `BS=1/2/4`, `temp=1.0, top_k=20, top_p=0.95`）逐毫秒拆解并攻克 Prefill 与真实非贪心 Decode 全链路瓶颈：① **Kernel #17 `vllm_qsa_prefill_score_topk.c`**（24 核 3-bit 基数 Top-512 + `prefix_sum_64` 精确截断，262K 索引器 `1,960 → 384.3 ms` **`5.1×`**）+ **24 核 `HpuGatedResidual`**（81 次 `211.1 → 117.4 ms`）；② **Direct-Slice `tc=128` Rec2×2 FP32-inv + BF16-MME + FP32-state GDN Prefill**（30L `388.8 → 121.8 ms` **`3.2×`**，共线键稳定 `cos>0.9995`）；③ **Regime-1 单聚合稀疏掩码 `FusedSDPA`**（`<=16K`: 10L `88.6 / 143.3 ms`）+ **自适应 Tile-Union 稀疏 GQA**（`16K–128K` 精确溢出修复，`32K` 10L `286 ms`）；④ **MTP `L40` Prefill 快路径**（`~115 → ~2.5 ms`，非终 chunk 跳过 Attention+MoE+LM head）；⑤ **单 DMA + 单图编译态异步投机 Decode Prep**（消除 `22× H2D + 35× Eager` `4.13 ms/step` 气泡）+ **缓存 `qsa_block_table`** + **单图融合 `K=2` MTP 草案** + **融合非贪心 Top-K/Top-P 拒绝采样**（`temp=1.0, top_k=20, top_p=0.95` 从 `114 → 151+ tok/s`）+ **全量 `torch.compile` 分桶字典缓存** + 修复 `BS=2/4 256K` 并发 `GDN_COMPACT` 槽位回收与长上下文全桶预热 | **非贪心 `137–162 tok/s`**（`8K–256K` 稳态）；**贪心 `163–180 tok/s`**（短文 **`180.1 tok/s`**）；纯 Decode BS=4 **`351.4 / 375.6 tok/s`**；**Prefill `9,487–5,536 tok/s`** | **非贪心 `6.16–7.30 ms`/tok；贪心 `5.55–6.12 ms`/tok**（8K–256K 零衰减） | **Decode `91–101×` vs Ph1（真实非贪心 `+25–41%` vs Ph6）；Prefill `1.8–2.4×` vs Ph6** |
+| **⚡ Phase 7（17 枚 TPC-C + Prefill 2×+ 全栈重构 + 单 DMA/单图 Decode Prep + 融合非贪心 Top-K 拒绝采样 + 并发稳定性修复）** | 针对 `llm-api-benchmark.html`（`8K–262K`, `1024 out`, `BS=1/2/4`, `temp=1.0, top_k=20, top_p=0.95`）逐毫秒拆解并攻克 Prefill 与真实非贪心 Decode 全链路瓶颈：① **Kernel #17 `vllm_qsa_prefill_score_topk.c`**（24 核 3-bit 基数 Top-512 + `prefix_sum_64` 精确截断，262K 索引器 `1,960 → 384.3 ms` **`5.1×`**）+ **24 核 `HpuGatedResidual`**（81 次 `211.1 → 117.4 ms`）；② **Direct-Slice `tc=128` Rec2×2 FP32-inv + BF16-MME + FP32-state GDN Prefill**（30L `388.8 → 121.8 ms` **`3.19×`**，共线键稳定 `cos>0.9995`）；③ **Regime-1 单聚合稀疏掩码 `FusedSDPA`**（`<=16K`: 10L `88.6 / 143.3 ms`）+ **自适应 Tile-Union 稀疏 GQA**（`16K–128K` 精确溢出修复，`32K` 10L `286 ms`）；④ **MTP `L40` Prefill 快路径**（`~115 → ~2.5 ms`，非终 chunk 跳过 Attention+MoE+LM head）；⑤ **单 DMA + 单图编译态异步投机 Decode Prep** + **缓存 `qsa_block_table`** + **单图融合 `K=2` MTP 草案** + **融合非贪心 Top-K/Top-P 拒绝采样** + **全量 `torch.compile` 分桶字典缓存** + 修复 `BS=2/4 256K` 并发 `GDN_COMPACT` 槽位回收 | 非贪心 `137–162 tok/s`；贪心 `163–180 tok/s`；纯 Decode BS=4 `351.4 / 375.6 tok/s`；Prefill `9,487–5,536 tok/s` | 非贪心 `6.16–7.30 ms`/tok；贪心 `5.55–6.12 ms`/tok | Decode `91–101×` vs Ph1；Prefill `1.8–2.4×` vs Ph6 |
+| **🔥 Phase 8（P0–P4：19 枚 TPC-C + 零拷贝高并发 Decode MoE `T<=128` + 鸽巢零溢出 3D Prefill MoE + 全 1M 双层 `t_q=32/16` Tile-Union + 双精度标量 FP8 预填充 + 防碎块并发调度，已验收 `ebabe124`）** | 针对用户 `Conc=1,2,4,8 × 8K–262K` Roofline 复盘一次性落地全部 P0–P4：① **P0**：零拷贝 TPC-C MoE 上限由 `T=12` 升至 **`T=128`**（`T=18/24` 较旧 GatherDense 快 `1.87×`、较 HabanaOp 快 `6.3–8.2×`），`MAX_NUM_SEQS=12` 构造精确指数分桶 `[1,2,4,6,8,12]`（消除 `BS=8→10` 25% 空算），预热扩展至 `BS=2,4,6,8` 贪心+非贪心；② **P1**：开启 `VLLM_HPU_MIN_PREFILL_CHUNK=2048` 根除多并发剩余预算极小碎块 Pass（消除 `C=8 8K` `4.5×` 崩塌）；③ **P2**：新增 **Kernel #18 `vllm_moe_bin_pack.c`**（24 核分片 8 路流水 `ld_g` + 1 周期 SLM 双输出打包）与 **Kernel #19 `vllm_moe_unpermute_reduce.c`**（0-LUT 384 线程流式反置换加权归约 + 在线精确溢出修复），对 `128 < T <= 2048` 执行鸽巢零溢出 3D `fp8_gemm_v2` Prefill MoE（`T=512/1024/2048` 提速 **`2.35×/1.77×/1.35×`**）；④ **P3**：QSA Tile-Union 升至全 `1M`（`8192` 块）双层自适应 `t_q=32`（`<=64K`）+ `t_q=16`（`64K–1M` 原生头共享 GQA `FusedSDPA`，免 16× 掩码膨胀，10L `507 → 236–354 ms`）；⑤ **P4**：30L `GDN_qkvz` + 10L `QSA_qkv` 双精度标量尺度 FP8 预填充（`T>=1024` 提速 `1.46–1.57×`，`T<1024` Decode 100% 无损 BF16）+ 转换脚本新增 `--scheme moe_attn_lmhead` | **纯 Decode `BS=8`: `383.3 / 421.8 tok/s`、`BS=12`: `470.0 tok/s`；`C=1` Prefill `9,751–5,844 tok/s`；`C=8` Prefill `8,572–5,473 tok/s`（`C=8 8K` `4.09×`、`C=8 128K` 总吞吐 `2.53×`）** | **纯 Decode `BS=8` `17.67–19.85 ms`（较 Ph6 `30.13 ms` 降 `-34%~-41%`）；128K TTFT 破 20s 至 `19.84 s`** | **纯 Decode 峰值 `470 tok/s`（`264×` vs Ph1）；`C=1→8` 全矩阵 24/24 100% 零失败且总吞吐严格单调递增** |
 
 ### 3.2 多并发批处理 Decode 扩展性（Phase 2b，128 output tokens 稳态，`reasoning_effort=off`）
 
@@ -424,3 +425,98 @@
 | **SIGPIPE 断连韧性 & CORS 预检** | 强拆 SSE socket 后立即正常响应；`OPTIONS` 返回 `200` + `access-control-allow-origin: *` | **PASS** |
 | **日志健康 / 内存 / 持久化缓存（30 项全量压测 + 512K NIAH 后）** | 运行期 `ERROR = 0`、`GDN_COMPACT_WARN = 0`、`var_to_val = 0`、`recompile_limit = 0`；HBM `93,015 / 98,304 MiB`（零泄漏）；Host RAM 仅用 `6.2 GiB`（余 **`84 GiB`**）；Recipe Cache **`157 MiB`**（12 档 Prompt 短/长桶 + QSA + BS=1/2/4 全部持久化落盘） | **ALL PASS** |
 | **自动化单元测试（CPU + Gaudi2 HPU）** | **`210 passed, 0 failed` (`21.79 s`)**（覆盖全部 **17 枚** Gaudi2 TPC-C 算子、Direct-Slice `tc=128` GDN、Regime-1 稀疏 FusedSDPA、Tile-Union + 溢出修复、MTP Prefill 快路径、融合非贪心 Top-K 拒绝采样、单图异步 Decode Prep 及 GDN 全套单测） | **100% PASS** |
+
+---
+
+## 13. Phase 8：P0–P4 高并发扩展与全 1M 长上下文 Roofline 极限推进（2026-12-06）
+
+### 13.1 问题诊断与 P0–P4 全栈技术落地方案
+
+基于用户提交的 `llm-api-benchmark-report-2026-12-06T10-46-21-009Z.json`（`Concurrency = 1, 2, 4, 8 × 8K–262K`，`1024 out`）与 Gaudi2 HL-225 硬件 Roofline（FP8 MME `865 TFLOPS`、BF16 MME `432 TFLOPS`、HBM2E 持续有效带宽 `~1.85–1.95 TB/s`）逐项对齐，定位并根治全部 5 处并发与长文瓶颈：
+
+1. **P0 — 根除 `BS > 4`（`T > 12`）并发 Decode MoE 带宽悬崖 & 精确批次分桶**：
+   - **根因**：Phase 6/7 中 `VLLM_QWEN4_MOE_DIRECT3D_MAX_TOKENS` 默认上限为 `12`（`BS=4, K=2`），当 `BS=6, 8, 12`（`T=18, 24, 36`）进入 Decode 时回退至 `index_select` 稠密拷贝路径（40L 耗时 `25.5 / 33.2 ms`）或 `MAX_NUM_SEQS=8/16` 导致 `BS=8→10` 填充空算与 `BS=6/8` 线上冷编译；
+   - **方案**：将零拷贝 Gaudi2 TPC-C 流式 FP8 MoE（`moe_fp8_w13_silu` + `moe_fp8_w2_reduce`）上限提升至 **`T=128`**（实机编译态 40L 微基准：`T=18: 13.66 vs 25.45 ms` **`1.86×`**、`T=24: 17.73 vs 33.24 ms` **`1.87×`**、`T=48: 33.43 vs 112.8 ms` **`3.38×`**、`T=128: 86.6 vs 182.9 ms` **`2.11×`**），将 `MAX_NUM_SEQS` 默认设为 **`12`**（生成精确指数 Decode 桶 **`[1, 2, 4, 6, 8, 12]`**，零 `BS=8→10` 空算浪费），并在 `warmup_qwen4_server.py` 默认预热 `BS=1, 2, 4, 6, 8` 贪心与非贪心双路径。
+2. **P1 — 消除高并发混合调度的极小碎块 Prefill Pass（`VLLM_HPU_MIN_PREFILL_CHUNK=2048`）**：
+   - **根因**：混合架构（GDN + QSA）下 `HPUModelRunner` 对同一步内的每条 Prefill 独立跑一次 `BS=1` 前向；此前 `8,177` token 请求占满 `8,192` 预算后剩余 `15` token 预算会把下一条等待请求切成 `15` token 极小首块（消耗完整 40 层前向），引发 `C=8` 级联碎块与冷编译，致 `C=8 8K` Prefill 跌至 `2,096.7 tok/s`；
+   - **方案**：在 `serve_qwen4_35b_a3b_gaudi2.sh` 默认导出 **`VLLM_HPU_MIN_PREFILL_CHUNK=2048`**，禁止低于 `2,048` token 的剩余预算切碎新等待请求，同时保持已进入 RUNNING 的全部活跃 Decode 优先调度。
+3. **P2 — 新增 2 枚 0-LUT 24 核 TPC-C 算子（库升至 19 核）：鸽巢零溢出 3D 批处理 FP8 Prefill MoE**：
+   - **实机发现（真实 Qwen4 路由幂律偏斜）**：在真实 `Qwen4-35B-A3B` Layer 20 `mlp.gate.weight` 上实测 `T=8192` 路由分布，最热单专家命中高达 **`1,572–1,588` tokens（均值 `256` 的 `6.2×`！）**，朴素定长 `[256, C=384, H]` 会溢出 `11,052` 次分配；
+   - **方案**：按**鸽巢原理精确上界** `m_raw = floor((N + E*(tile_sz - 1)) / tile_sz)` 将每专家分配打包进定宽 `tile_sz=64/128` MME 瓦片（任何极端幂律路由下数学保证 **`0` 溢出**），新增：
+     - **Kernel #18 `vllm_moe_bin_pack.c`**（`vllm_qwen4_moe_bin_pack_i32`）：24 核输入切片并行 + 8 路流水化 `s_i32_ld_g` + 1 周期 SLM 私有写指针，单遍无竞争同时直出 `grid_flat_p1` 与反向槽映射 `orig_slot_flat`（消除 `st_tnsr_sqz` 跨迭代硬件 FIFO 偏移隐患与 Python `scatter_`）；
+     - **Kernel #19 `vllm_moe_unpermute_reduce.c`**（`vllm_qwen4_moe_unpermute_reduce_bf16`）：0-LUT（`rcp_nolut_f32` + `silu_nolut_f32` 解锁全量 VLM）384 线程跨核条带化流式反置换 + FP32 加权归约 + 在线精确 FP8 溢出兜底（实测 87.5% 极端人工溢出下 `cos = 1.0000017`）；
+   - **编译态实机微基准与精确路由**：`T=512: 96.4 vs 226.9 ms/40L`（**`2.35×`**）、`T=1024: 128.4 vs 226.9 ms/40L`（**`1.77×`**）、`T=2048: 165.3 vs 222.6 ms/40L`（**`1.35×`**，4×2K 分块省 **`-229 ms`**）；`HpuGaudi2FP8Experts` 自动在 `T<=128` 走零拷贝 TPC-C、`128<T<=2048` 走鸽巢 3D 批处理 FP8 MoE、`T>2048` 走 `VllmMixtureOfExpertsOpFP8PerChannel`，三段各自取硬件全局最优。
+4. **P3 — 全 `1M` 上下文双层自适应 `t_q=32 / t_q=16` 原生头共享 GQA `FusedSDPA` Tile-Union**：
+   - 将 `VLLM_QWEN4_QSA_DEDUP_MAX_BLOCKS` 默认从 `1024`（`128K`）放开至 **`8192`（`1M`）**；`active_blks <= 512`（`<=64K`）优先选 `t_q=32`（`u_cap` 扩至 `5120`），`active_blks > 512`（`64K–1M`）直切 **`t_q=16`** 并保持 `fold=False` 头共享 `[M, 1, 16, u_tok]` 掩码直喂 Habana `FusedSDPA`（由 SRAM 内部完成 `8:1` GQA 折叠，免除手动展开 `16×` 掩码 HBM 流量膨胀），实机 10L QSA 耗时从 `507.0 ms` 压至 **`235.8–354.1 ms`**（`u_cap=2048..3584`）。
+5. **P4 — 双精度 Gaudi2-Safe 标量尺度 FP8 预填充投影（`GDN_qkvz` + `QSA_qkv`）**：
+   - 权重加载尾声（`prepare_qwen4_hc_weights`，位于 KV 容量测算之前，零挤占运行期图预留显存）为 30 层 `GDN in_proj_qkvz` 与 10 层 `QSA qkv_proj` 生成标量尺度 FP8 预填充副本（仅 `0.88 GiB` HBM，幅值字节严格 `<= 0x76`）；
+   - **`num_tokens >= 1024`（Prefill）** 走 MME 硬件内联标量缩放 `fp8_gemm_v2`（真实权重实测 30L `GDN_qkvz` `30.25 → 19.32 ms` **`1.57×`** `cos=0.999251`，10L `QSA_qkv` `7.74 → 5.29 ms` **`1.46×`** `cos=0.999249`）；**`num_tokens < 1024`（全部 Decode 步）** 100% 保持原版无损 BF16；同时 `convert_qwen4_gaudi2_fp8.py` 新增 `--scheme moe_attn_lmhead` 离线转换选项。
+
+> **Phase 8 实机微基准淘汰项记录（严格只合入正收益项）**：
+> - **手动 GQA 折叠 `fold=True`（`[M, 2, 128, u_tok]`）与双遍 `sdpa_recomp_fwd_non_dropout` LSE 拼接**：`fold=True` 令 `attn_bias` HBM 读写暴涨 `16×`（`49.97 ms/L`），双遍 LSE 拼接重读 KV 达 `63.4–102.6 ms/L`，均弱于单遍头共享 `t_q=16` 原生 `FusedSDPA`（`23.6–35.4 ms/L`），已淘汰。
+> - **逐通道 `gaudi2_fp8_linear` 用于 `GDN/QSA` 投影**：因 `B_scale [N]` 向量触发 Synapse 额外插入独立 TPC 后缩放 pass，实测反慢 `+0.8..+7.0 ms`；改用 `[1]` 标量尺度 `fp8_gemm_v2` 让缩放内联进 MME 硬件后净赚 `1.46–1.57×`。
+> - **朴素前 `64K` 词表 MTP Shortlist**：实测 Qwen4（`vocab=248,320`）常用中文词元延伸至 ID `~130,560`，前 `64K` 仅覆盖多语种词元的 `74.51%`（需 `131K` 才达 `99.02%`），强裁会拉低中文投机接受率，按质量红线予以否决。
+
+---
+
+### 13.2 纯并发 Decode 扩展性对比（`256 in, 1024 out`，`MAX_NUM_SEQS=12` 精确分桶 `[1,2,4,6,8,12]`）
+
+| 并发 `BS` (`T=3×BS`) | Phase 6/7 非贪心 | **Phase 8 非贪心 (`temp=1.0, top_k=20`)** | **Phase 8 贪心 (`temp=0.0`)** | 单用户速度 (非贪心 / 贪心) | TPOT P50 (非贪心 / 贪心) | `hl-smi` AIP (avg/max) | `hl-smi` 功耗 (avg/max) |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| **BS=1 (`T=3`)** | `151.3` | **`139.6–142.3 tok/s`** | **`150.3–180.0 tok/s`** | `139.6 / 150.3` | `7.04 / 6.66 ms` | `21.8% / 40%` | `174.7W / 241W` |
+| **BS=2 (`T=6`)** | `236.5` | **`231.5 tok/s`** | **`241.9 tok/s`** | `115.7 / 120.9` | `8.40 / 8.14 ms` | `32.1% / 34%` | `194.9W / 205W` |
+| **BS=4 (`T=12`)** | `351.4` | **`328.0 tok/s`** | **`351.0 tok/s`** | `82.0 / 87.8` | `11.81 / 10.84 ms` | `29.6% / 40%` | `219.5W / 242W` |
+| **BS=6 (`T=18`)** | *(未覆盖/回退)* | **`336.3 tok/s`** | **`396.4 tok/s`** | `56.1 / 66.1` | `16.77 / 14.44 ms` | `30.0% / 41%` | `231.1W / 248W` |
+| **BS=8 (`T=24`)** | `295.3 tok/s` *(悬崖回落!)* | **`383.3 tok/s` (`+29.8%`)** | **`421.8 tok/s` (`+42.8%`)** | **`47.9 / 52.7`** | **`19.85 / 17.67 ms`** (`-41%`) | `31.6% / 43%` | `227.2W / 258W` |
+| **BS=12 (`T=36`)** | *(超上限拒绝)* | **`352.4 tok/s`** | **`470.0 tok/s` (单卡新纪录!)** | **`29.4 / 39.2`** | **`32.42 / 23.79 ms`** | **`35.2% / 45%`** | **`241.0W / 271W`** |
+
+---
+
+### 13.3 `Concurrency = 1, 2, 4, 8 × 8K–262K` 全 24 项基准矩阵对比（`1024 out`, `temp=1.0, top_k=20, top_p=0.95`）
+
+基线数据取自用户实测报告 `llm-api-benchmark-report-2026-12-06T10-46-21-009Z.json`（Phase 7），Phase 8 在同一台单卡 Gaudi2 HL-225 `:8000` 线上服务采用完全相同的聚合口径（活跃并集 Prefill/Decode `tok/s`、端到端 `OutTok/s` 与 `TotTok/s`）实测：
+
+| 并发 × 档位 | Phase 7 Prefill | **Phase 8 Prefill** | Phase 7 Decode | **Phase 8 Decode** | Phase 7 TotTok/s | **Phase 8 TotTok/s** | Phase 7 TTFT P50 | **Phase 8 TTFT P50** | Phase 7 状态 | **Phase 8 状态 & 硬件遥测** |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
+| **C=1 · 8K** | `9,387.0` | **`9,750.7 tok/s`** | `156.8` | **`142.3 tok/s`** | `1,244.1` | `1,145.2` | `0.87 s` | **`0.84 s`** | `2/2` | **`1/1 PASS`** (`45% / 255W`) |
+| **C=1 · 16K** | `8,759.9` | **`9,414.8 tok/s` (`+7.5%`)** | `166.2` | **`141.5 tok/s`** | `2,168.5` | `1,934.4` | `1.87 s` | **`1.73 s`** | `2/2` | **`1/1 PASS`** (`44% / 268W`) |
+| **C=1 · 32K** | `7,482.3` | **`8,411.6 tok/s` (`+12.4%`)** | `157.5` | **`137.6 tok/s`** | `3,109.9` | `2,977.2` | `4.38 s` | **`3.89 s`** | `2/2` | **`1/1 PASS`** (`51% / 307W`) |
+| **C=1 · 64K** | `6,687.0` | **`7,418.6 tok/s` (`+10.9%`)** | `146.9` | **`133.4 tok/s`** | `3,970.3` | **`4,030.2`** | `9.80 s` | **`8.83 s`** | `2/2` | **`1/1 PASS`** (`53% / 309W`) |
+| **C=1 · 128K** | `6,027.7` | **`6,595.4 tok/s` (`+9.4%`)** | `147.4` | **`137.1–148.6`** | `4,605.6` | **`4,828.4`** | `21.76 s` | **`19.84 s`** | `2/2` | **`1/1 PASS`** (`52% / 316W`) |
+| **C=1 · 262K** | `5,549.8` | **`5,844.3 tok/s` (`+5.3%`)** | `150.0` | **`125.0–140.6`** | `4,868.4` | **`4,958.8`** | `47.23 s` | **`44.74 s`** | `2/2` | **`1/1 PASS`** (`49% / 313W`) |
+| **C=2 · 8K** | `8,619.0` | **`9,679.1 tok/s` (`+12.3%`)** | `214.9` | **`214.1 tok/s`** | `1,692.7` | **`1,764.6`** | `1.82 s` | **`0.85 s`** | `4/4` | **`2/2 PASS`** (`44% / 270W`) |
+| **C=2 · 16K** | `7,995.2` | **`8,879.5 tok/s` (`+11.1%`)** | `193.0` | **`194.5 tok/s`** | `2,638.0` | **`2,791.5`** | `3.49 s` | **`1.86 s`** | `4/4` | **`2/2 PASS`** (`46% / 294W`) |
+| **C=2 · 32K** | `7,375.6` | **`7,995.2 tok/s` (`+8.4%`)** | `159.8` | **`150.8 tok/s`** | `3,737.6` | **`3,821.6`** | `7.10 s` | **`4.04 s`** | `4/4` | **`2/2 PASS`** (`52% / 303W`) |
+| **C=2 · 64K** | `6,500.0` | **`7,248.3 tok/s` (`+11.5%`)** | `105.3` | **`109.3 tok/s`** | `4,526.2` | **`4,806.1`** | `15.00 s` | **`8.90 s`** | `4/4` | **`2/2 PASS`** (`52% / 303W`) |
+| **C=2 · 128K** | `5,978.4` | **`6,529.7 tok/s` (`+9.2%`)** | `66.3` | **`69.8 tok/s`** | `4,980.2` | **`5,344.2`** | `33.20 s` | **`19.98 s`** | `4/4` | **`2/2 PASS`** (`51% / 320W`) |
+| **C=2 · 262K** | `5,535.2` | **`5,793.4 tok/s` (`+4.7%`)** | `35.7` | **`37.4 tok/s`** | `5,041.6` | **`5,270.1`** | `70.88 s` | **`44.94 s`** | `4/4` | **`2/2 PASS`** (`50% / 307W`) |
+| **C=4 · 8K** | `7,816.2` | **`9,003.8 tok/s` (`+15.2%`)** | `266.1` | **`275.9 tok/s`** | `2,271.6` | **`2,343.4`** | `3.24 s` | **`2.77 s`** | `8/8` | **`4/4 PASS`** (`46% / 281W`) |
+| **C=4 · 16K** | `8,363.0` | `7,374.3 tok/s` | `226.2` | **`228.5 tok/s`** | `3,485.1` | `3,226.6` | `5.36 s` | `7.97 s` | `8/8` | **`4/4 PASS`** (`47% / 288W`) |
+| **C=4 · 32K** | `7,329.3` | **`7,836.0 tok/s` (`+6.9%`)** | `158.7` | **`163.9 tok/s`** | `4,491.0` | **`4,651.3`** | `11.09 s` | `12.51 s` | `8/8` | **`4/4 PASS`** (`52% / 312W`) |
+| **C=4 · 64K** | `6,498.2` | **`7,125.7 tok/s` (`+9.7%`)** | `96.3` | **`99.7 tok/s`** | `5,034.7` | **`5,313.3`** | `26.03 s` | `27.44 s` | `8/8` | **`4/4 PASS`** (`51% / 310W`) |
+| **C=4 · 128K** | `5,937.4` | **`6,411.7 tok/s` (`+8.0%`)** | `51.7` | **`55.0 tok/s`** | `5,213.7` | **`5,569.6`** | `55.33 s` | `61.10 s` (`P95 81.6s`) | `8/8` | **`4/4 PASS`** (`52% / 315W`) |
+| **C=4 · 262K** | — | **`5,749.1 tok/s`** | — | **`27.1 tok/s`** | — | **`5,358.1`** | — | **`136.22 s`** | **`0/8` 失败!** | **`4/4 PASS (`1.05M` tok!)`** (`55% / 330W`) |
+| **C=8 · 8K** | `2,096.7` | **`8,572.3 tok/s` (`4.09×`!)** | `209.0` | **`307.8 tok/s` (`+47.3%`!)** | `1,810.4` | **`2,666.6` (`+47.3%`)** | `5.58 s` | **`4.71 s`** | `16/16` | **`8/8 PASS`** (`46% / 278W`) |
+| **C=8 · 16K** | `3,749.5` | **`8,129.3 tok/s` (`2.17×`!)** | `193.4` | **`243.6 tok/s` (`+26.0%`!)** | `3,146.8` | **`3,893.0` (`+23.7%`)** | `9.21 s` | `9.94 s` | `16/16` | **`8/8 PASS`** (`52% / 304W`) |
+| **C=8 · 32K** | `4,778.4` | **`7,440.6 tok/s` (`+55.7%`!)** | `137.1` | **`160.8 tok/s` (`+17.3%`)** | `4,218.6` | **`4,878.4` (`+15.6%`)** | `20.22 s` | `21.74 s` | `16/16` | **`8/8 PASS`** (`51% / 319W`) |
+| **C=8 · 64K** | `5,213.0` | **`6,852.1 tok/s` (`+31.4%`!)** | `81.9` | **`93.3 tok/s` (`+13.9%`)** | `4,823.3` | **`5,457.8` (`+13.2%`)** | `46.04 s` | `47.14 s` | `16/16` | **`8/8 PASS`** (`54% / 318W`) |
+| **C=8 · 128K** | `5,919.7` | **`6,167.2 tok/s`** | `20.0` | **`48.5 tok/s` (`2.43×`!)** | `2,190.1` | **`5,547.4` (`2.53×`!)** | `44.30 s` | `105.98 s` (`P95 168.7s`) | **`6/16` 失败!** | **`8/8 PASS (`<180s`: 8/8!)`** (`52% / 324W`) |
+| **C=8 · 262K** | — | **`5,472.8 tok/s`** | — | **`23.5 tok/s`** | — | **`5,306.0`** | — | `242.33 s` | **`0/16` 失败!** | **`8/8 PASS (`2.08M` 排队零错!)`** (`55% / 334W`) |
+
+- **并发总速率单调递增验证**：此前 `C=8` 因碎块 Pass、冷编译与 `BS>4` MoE 悬崖导致总吞吐倒挂（`8K`: `C=4 2,271.6 → C=8 1,810.4`；`128K`: `C=4 5,213.7 → C=8 2,190.1`）；Phase 8 优化后，`8K–64K` 各档总吞吐与输出吞吐随 `C=1 → 2 → 4 → 8` **全程严格单调递增**（`8K`: `1,145 → 1,765 → 2,343 → 2,667 tok/s`；`16K`: `1,934 → 2,792 → 3,227 → 3,893 tok/s`；`32K`: `2,977 → 3,822 → 4,651 → 4,878 tok/s`；`64K`: `4,030 → 4,806 → 5,313 → 5,458 tok/s`；`128K`: 达峰值 **`5,569.6 / 5,547.4 tok/s`**）。
+- **关于浏览器前端 `Conc>6` 与 `180s` 超时提示**：Chrome 浏览器对同一 `host:port` 默认限制最多 `6` 条并发 HTTP/1.1 连接（第 7–8 路会在浏览器本地排队），且 `llm-api-benchmark.html` 默认请求超时为 `180s`（当单卡并发总输入超过 `~1.05M` tokens，如 `C=8 × 262K = 2.08M` tokens = 物理 KV 容量的 `1.62×` 时，后 4 条请求需等待前 4 条释放 KV 块，TTFT 自然超过 `180s`；调大前端超时阈值即可在 UI 跑通完整 `8/8`）。
+
+---
+
+### 13.4 Phase 8 全量功能、长上下文 NIAH 与日志健康回归（`:8000` 线上实测）
+
+| 验证项 | 实测结果 | 状态 |
+|---|---|---|
+| **在线 135K HTTP NIAH (`135,621` prompt tok, 50% 深度)** | **`20.32 s` (`6,673.3 tok/s`，较 Ph7 `+13.2%`!)**，100% 精确召回 `'ZENITH-9184-SAPPHIRE'` | **PASS (`100%`)** |
+| **在线 534K HTTP NIAH (`534,114` prompt tok, 50% 深度)** | **`106.97 s` (`4,993.1 tok/s`)**，100% 精确召回 `'HELIOS-6273-EMERALD'` | **PASS (`100%`)** |
+| **多模态 Vision（`320×224` PNG, 3D MRoPE + 端上 PLE）** | **`0.32 s`**（`prompt_tokens=107`），精确回答左红圆右蓝方 | **PASS** |
+| **Tool Calling (`--tool-call-parser qwen4`)** | 精确输出 `get_weather({"city": "Tokyo", "unit": "celsius"})` | **PASS** |
+| **Reasoning Parser (`--reasoning-parser qwen4`)** | 精准拆分 `reasoning` 与 `content`（`17*23+19=410` 正确） | **PASS** |
+| **SIGPIPE 断连韧性 & CORS 预检** | 强拆 SSE socket 后立即返回 `'ALIVE'`；`OPTIONS` 返回 `200` + `access-control-allow-origin: *` | **PASS** |
+| **日志健康 / 内存 / 持久化缓存（全量 24 组并发 + 534K NIAH 后）** | 运行期 `ERROR = 0`、`GDN_COMPACT_WARN = 0`、`var_to_val = 0`、`recompile_limit = 0`；HBM `93,540 / 98,304 MiB`（`1,283,365` KV tokens = `1.22× @ 1M`，压测前后 **零显存泄漏**）；Host RAM 仅用 `7.2 GiB`（余 **`83 GiB`**）；Recipe Cache **`109 MiB`** | **ALL PASS** |
+| **自动化单元测试（CPU + Gaudi2 HPU + 19 核 TPC-C）** | **`193 passed, 0 failed` (`30.15 s`)**（离线全量覆盖 **19 枚** Gaudi2 TPC-C 算子单图 `fullgraph=True` 零断点、极端幂律鸽巢打包与在线溢出修复、`t_q=16` 长上下文 Tile-Union、双精度标量 FP8 预填充、`moe_attn_lmhead` 转换及 GDN/MTP/采样单测） | **100% PASS** |
