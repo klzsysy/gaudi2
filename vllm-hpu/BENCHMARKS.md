@@ -1,7 +1,7 @@
 # `Qwen/Qwen4-35B-A3B` 单卡 Intel Gaudi2 实机适配与优化基准记录
 
-记录日期：2026-12-06（Asia/Shanghai）  
-部署状态：`accepted_committed`（已通过人工验收并提交：**`vllm-gaudi@ebabe124`**，基线 `07ebcd39`；Phase 8 已全量部署至单卡 Gaudi2 HL-225 `:8000` 原生 1M 上下文服务并完成全桶持久化预热；已完成 **Phase 8：P0–P4 多并发与长上下文 Roofline 极限推进 — 19 枚 Gaudi2 TPC-C 算子（新增 24 核无竞争分片 SLM 打包 `vllm_moe_bin_pack` + 384 线程在线精确溢出修复反置换归约 `vllm_moe_unpermute_reduce`）+ 零拷贝并发 Decode MoE 直达 `T=128`（`MAX_NUM_SEQS=12` 精确分桶 `[1,2,4,6,8,12]`，纯 Decode 贪心 `BS=8/12` 跃升至 `421.8 / 470.0 tok/s`、非贪心 `BS=8` `383.3 tok/s`）+ `VLLM_HPU_MIN_PREFILL_CHUNK=2048` 消除多并发碎块 Pass + `128<T<=2048` 零溢出鸽巢 3D 批处理 FP8 Prefill MoE（`1.35–2.35×`）+ 双层自适应 `t_q=32 / t_q=16` 原生头共享 GQA `FusedSDPA` Tile-Union 覆盖 `16K–1M` + 双精度标量尺度 FP8 预填充投影（`T>=1024` 启用，`T<1024` 保持 100% 无损 BF16）**，`C=1` 8K–262K Prefill 再升至 **`9,750.7–5,844.3 tok/s`**，`C=1→2→4→8` 全并发总吞吐扭转为**严格单调递增**（`C=8 8K` Prefill `2,096.7 → 8,572.3 tok/s` **`4.09×`**、Decode `209.0 → 307.8 tok/s` **`+47.3%`**；`C=8 128K` 总吞吐 `2,190.1 → 5,547.4 tok/s` **`2.53×`** 且 `8/8` TTFT `<180s`），**`C=1/2/4/8 × 8K–262K` 全部 24/24 用例 100% 零错误通过**（含 `C=8 262K` `2.08M` 并发排队 token），135K NIAH **`6,673.3 tok/s`**、534K NIAH **`4,993.1 tok/s`** 100% 召回）。
+记录日期：2026-12-08（Asia/Shanghai）  
+部署状态：`accepted_committed`（**Phase 9 Prefill 极限优化已通过人工验收并提交：`vllm-gaudi@b3a0e531`**，基线 `ebabe124`，部署指纹见 §14.5；Phase 1–8 已验收提交 `ebabe124`）。Phase 9 在保持 Decode 零回退与原生 1M 上下文的前提下，新增 **Kernel #20 `vllm_qsa_prefill_topk_summed.c`**（0-LUT，`19 → 20` 枚 TPC-C）、**零同步排序鸽巢 3D FP8 MoE（`T<=16384`，`chunk_tiles=768`，同时根治旧 `moe_bin_pack` 行边界静默 bug）**、**纯 PyTorch SRAM 融合 `HyperConnection`（`T>256`）**、**行主序零转置 `causal_conv1d + SiLU`**、**16H 去重 + 外提 `exp`/输出 GDN Prefill**、**原生 `rms_norm_fast` + BF16 LUT `SiLU` GDN `RMSNormGated`**、**单调等价 `topk→softmax` MoE 路由器**，以及 **QSA Prefill 原生 FP8 `FusedSDPA` + 单张量 K/V 顺序静态编译 KV 桶量化（`<=768K`）**；线上 `:8000` 预热 Prefill 全面跃升：**4K `5,023 → 13,477 tok/s`（`2.68×`）、8K `10,205 → 14,657 tok/s`（`+43.6%`）、64K `7,348 → 10,862 tok/s`（`+47.8%`）、128K `6,499 → 10,046 tok/s`（`+54.6%`，首次破万）、256K `5,760 → 9,177 tok/s`（`+59.3%`）、512K `4,957 → 8,172 tok/s`（`+64.9%`，TTFT `105.8 → 64.3 s` 直降 `41.5 s`）**；线上 135K NIAH **`9,521 tok/s`**、534K NIAH **`7,526 tok/s`** 100% 精确命中，`198/198` 单测全绿，日志 0 错误 / 0 重编译 / 0 defrag。
 
 ---
 
@@ -520,3 +520,102 @@
 | **SIGPIPE 断连韧性 & CORS 预检** | 强拆 SSE socket 后立即返回 `'ALIVE'`；`OPTIONS` 返回 `200` + `access-control-allow-origin: *` | **PASS** |
 | **日志健康 / 内存 / 持久化缓存（全量 24 组并发 + 534K NIAH 后）** | 运行期 `ERROR = 0`、`GDN_COMPACT_WARN = 0`、`var_to_val = 0`、`recompile_limit = 0`；HBM `93,540 / 98,304 MiB`（`1,283,365` KV tokens = `1.22× @ 1M`，压测前后 **零显存泄漏**）；Host RAM 仅用 `7.2 GiB`（余 **`83 GiB`**）；Recipe Cache **`109 MiB`** | **ALL PASS** |
 | **自动化单元测试（CPU + Gaudi2 HPU + 19 核 TPC-C）** | **`193 passed, 0 failed` (`30.15 s`)**（离线全量覆盖 **19 枚** Gaudi2 TPC-C 算子单图 `fullgraph=True` 零断点、极端幂律鸽巢打包与在线溢出修复、`t_q=16` 长上下文 Tile-Union、双精度标量 FP8 预填充、`moe_attn_lmhead` 转换及 GDN/MTP/采样单测） | **100% PASS** |
+
+---
+
+## 14. Phase 9：Prefill 算力利用率与长上下文 Roofline 深度优化（2026-12-08，已验收提交 `b3a0e531`）
+
+针对 `llm-api-benchmark`（`C=1,2 × 4K–512K`, `1024 out`, `/v1/responses`）暴露的两大问题——① Prefill 吞吐偏低且 `>=128K` 下滑（QSA 稀疏注意力 + 索引器随上下文增长 + 重启后冷编译尖峰），② 并发 `>=64K` 时 Decode 速度骤降（`hpu_model_runner.py` 在每步 Decode 前先执行完整 8192-tok Prefill chunk，留待下一阶段优化）——本轮聚焦**先把 Prefill 硬件算力榨干**。
+
+### 14.1 逐项落地改动（20 枚 TPC-C + 9 项核心优化 + 1 项隐蔽 Bug 修复）
+
+1. **P9-1 — 零同步排序鸽巢 3D FP8 Prefill MoE + 覆盖 `T<=16384`**（`vllm_gaudi/ops/hpu_moe_combine.py`, `vllm_gaudi/models/qwen4_moe.py`）：
+   - 新增 `_sort_pigeonhole_gaudi2_fp8_moe`（门控 `VLLM_QWEN4_MOE_SORT_PIGEONHOLE=1`），使用 `torch.sort(ids.int16)` + `searchsorted` + 3D `fp8_gemm_v2` + Synapse SRAM 融合 `F.silu(gate) * up` + 动态 `cast_to_fp8_v2`（`FP8_MAX=224.0`，保留 100% 无损逐通道 `w13/w2_scale_inv`）+ 逆序 `torch.sort` + MME `torch.bmm` 归约。
+   - `VLLM_QWEN4_BATCHED_PREFILL_MOE_MAX_TOKENS` 默认从 `2048 → 16384`（一并覆盖 `4096 / 8192` 大 chunk）；`VLLM_QWEN4_MOE_TILE_CHUNK` 默认从 `256 → 768`（`T=8192` 下单遍免 `torch.cat`，40L `185.2 → 161.7 ms`，`-23.5 ms/chunk`）。
+   - **顺带修复旧 Bug**：旧 TPC `vllm_moe_bin_pack` 在 worker 边界行（`[21, 42, 63, 64, 85, 106, 128]`）存在静默错位（`old_vs_ref cos = 0.8426` 均匀 / `0.9684` 单专家）；新排序鸽巢全行 `cos = 0.9988–0.9995`。
+2. **P9-2 — HyperConnection Prefill 纯 PyTorch SRAM 融合**（`qwen4_moe.py`）：
+   - `VLLM_QWEN4_HC_TPC_MAX_TOKENS=256`：Decode 保持 TPC 核不变，`T>256` 切至复用预缩放 `_w_down_inject_scaled` 的纯 PyTorch 路径，81 次调用 **`162.1 → 105.6 ms`（`-56.5 ms/chunk`，`1.54×`）**。
+3. **P9-3 — 行主序零转置因果 `Conv1d + SiLU`**（`vllm_gaudi/ops/causal_conv1d_pytorch.py`）：
+   - 当输入 `stride(0) == 1`（即 `[B*L, dim].transpose(0,1)`）时直接保持通道末位 `[B, L, dim]`，展开 depthwise tap 并直连 Habana 原生 BF16 LUT `F.silu`，返回 `.transpose(0,1)` 视图与调用方零拷贝抵消（微基准 30L **`47.9 → 14.3 ms`**，反超实验性 TPC-C 核 `18.0 ms`，故已清理该实验核）。
+4. **P9-4 — GDN 分块 Prefill 16H 去重与计算外提**（`vllm_gaudi/ops/hpu_gdn_pytorch.py`）：
+   - `_hpu_chunk_gdr_euler6_fp32st` 先在 `Hk=16` 唯一头上算 L2Norm / `kk` / `qk` 再 `repeat_interleave(2)`，外提 `exp(g_cs)` 与批处理输出 `core + matmul(C_h, all_st)`（`o_cos = 1.0000010, s_diff = 0.0`，30L **`138.7 → 121.0 ms`（`-17.8 ms/chunk`）**）。
+5. **P9-5 — Kernel #20 `vllm_qsa_prefill_topk_summed.c` + 512 块（`G=16384`）分块索引**（`vllm_gaudi/ops/hpu_qwen4_tpc/`，`19 → 20` 核，**严格 0-LUT**，35 KiB VLM + 512 B SLM）：
+   - 读取 Synapse SRAM 融合的 `summed = relu(bmm(Q, K^T)).sum(head)` BF16（HBM 流量缩 `4×`），配合只读预计算位掩码 `vec_mask [B, L, 8]` int32 与 `row_bounds [B, L, 2]` int32，0 命中行直接跳过 `summed` 读取、仅扫描命中 128-lane 向量并收窄 8 路展开二分基数搜索区间至 `[msb(lo^hi)..0]`（消除 `st_tnsr_sqz` 异步延迟与 `cache_flush` 冒险）；块大小扩至 `512` 块（`256K` 仅 4 chunk、`512K` 仅 8 chunk），门控 `VLLM_QWEN4_QSA_SUMMED_TOPK=1`。256K 随机 token 索引器 **`373.0 → 225.8 ms`（`1.65×`）**，稀疏文本可低至 `108–143 ms`。
+6. **P9-6 — QSA Prefill 原生 Gaudi2 FP8 `FusedSDPA` + 单张量 K/V 顺序静态编译桶量化**（`qwen4_moe.py`）：
+   - 持久化 KV 缓存保持 **100% 无损 BF16**（Decode 零影响）；Prefill 临时将活跃分页 KV 按桶 `(256, 512, 1024, 2048, 4096, 5120, 6144, 8192)` 量化为 Gaudi2 Safe FP8（`FP8_MAX=224.0`，2 次幂 `q_scale_s=128.0, d_scale_s=1/128`），接入 Regime-1、Tile-Union（含实测 FP8 `cap_costs` 与 `t_q=8` 候选）、溢出修复与 per-token `q_tile=256` 回退（门控 `VLLM_QWEN4_PREFILL_FP8_QSA=1`）。
+   - **二轮剖析关键加速**：尾桶用每行首个活跃块 `qsa_block_table[:, :1]` 复制填充（`abs().amax()` 数学逐位等价，免 `torch.where` 与 `copy_`），并拆分为 **单张量 K/V 顺序共享静态编译核**（瞬时 BF16 显存减半、编译图减半），10L 量化耗时从 eager **`17.1 / 59.1 / 114.7 ms`** 压至 **`3.7 / 11.5 / 21.9 ms`（`4.6–5.2×`，512K 省 `-92.8 ms/chunk`！）**；默认上限 `VLLM_QWEN4_PREFILL_FP8_QSA_MAX_BLOCKS=6144`（`768K`），以上平滑回退无损 BF16（已拦截并解决 `534K` 跨 `4096→8192` 桶的 `512 MiB` 瞬时 OOM，并实测通过 `802,816` tok 回退零 OOM）。
+7. **P9-7 — GDN `RMSNormGated` 原生 `rms_norm_fast` + BF16 LUT `SiLU`**（`vllm_gaudi/models/qwen3_5.py`）：
+   - 仅在 `rows >= 4096`（`T >= 128` Prefill）、`norm_before_gate=True, group_size=None, bias=None` 时启用（门控 `VLLM_QWEN4_FAST_GDN_NORM=1`），微基准 30L **`55.7 → 13.5 ms`（`4.13×`，`cos = 0.999974`）**，Decode 保持原版 FP32。
+8. **P9-8 — 单调等价 `topk → softmax` MoE 路由器**（`qwen4_moe.py`）：
+   - `self.renormalize=True` 时先 `topk(router_logits, 8)` 再对 8 个 logit 做 FP32 `softmax`（宽度缩 `32×`，`id_match = 1.00000, w_maxdiff = 0.0`）。
+
+> **Phase 9 实机微基准淘汰项（严控负收益）**：
+> - 自定义 TPC-C `vllm_gdn_conv_prefill_silu.c`（`18.0 ms/30L`，弱于调用原生 BF16 LUT `F.silu` 的行主序 PyTorch `14.3 ms/30L`，已删除）。
+> - 核内 `st_tnsr_sqz` 压缩回读 / `cache_flush` / `s_i32_mov_sqz_lo` 探针（异步 ST 流水线读旧值且 `+1 ms/chunk`）。
+> - `gdn_out_proj`（`-0.1 ms`）、`qsa_out_proj`（`0.0 ms`）、`shared_gate_up`（`-2.5 ms`）、`shared_down`（`-2.3 ms`）、`qsa_idx_q_k`（`-0.8 ms`）、`moe_router_gate`（`-3.9 ms`）标量 FP8 化（动态量化 TPC 抵消 MME 收益，全部保持 BF16）。
+> - MoE 权重标量 scale（仅省 `1.3 ms/40L`，不值得牺牲逐通道精度）、`tile_sz=192/256`（`180 ms/40L`，慢于 `tile_sz=128, chunk=768` 的 `161.7 ms/40L`）。
+
+### 14.2 线上 `:8000` 预热 Prefill 吞吐对比（`prefill_probe.py`，精确 token `c:` & `/v1/responses`）
+
+| 档位 | Phase 8 线上基线 (`ebabe124`) | **Phase 9 线上 `engine_prefill`** | **Phase 9 线上 `client_ttft`** | **提速幅度** | **TTFT 变化** | `hl-smi` AIP (avg/max) & 功耗 max |
+|---|---:|---:|---:|---:|---:|---|
+| **4K (`4,096`)** | `5,023 tok/s` (`0.82 s`) | **`13,476.9 tok/s`** | **`13,186.0 tok/s`** | **`2.68×` (`+168%`)** | `0.82 → 0.311 s` | `17.3% / 52%`, `313 W` |
+| **8K (`8,192`)** | `10,205 tok/s` (`0.80 s`) | **`14,656.5 tok/s`** | **`14,516.8 tok/s`** | **`1.44×` (`+43.6%`)** | `0.80 → 0.564 s` | `20.5% / 53%`, `327 W` |
+| **16K (`16,384`)** | `9,858 tok/s` (`1.66 s`) | **`13,698.5 tok/s`** | **`13,573.8 tok/s`** | **`1.39×` (`+39.0%`)** | `1.66 → 1.207 s` | `29.1% / 54%`, `326 W` |
+| **32K (`32,768`)** | `8,329 tok/s` (`3.93 s`) | **`12,034.1 tok/s`** | **`11,959.6 tok/s`** | **`1.44×` (`+44.5%`)** | `3.93 → 2.740 s` | `39.6% / 55%`, `316 W` |
+| **64K (`65,536`)** | `7,348 tok/s` (`8.92 s`) | **`10,862.2 tok/s`** | **`10,833.0 tok/s`** | **`1.48×` (`+47.8%`)** | `8.92 → 6.050 s` | `42.3% / 56%`, `332 W` |
+| **128K (`131,072`)** | `6,499 tok/s` (`20.17 s`) | **`10,046.4 tok/s`** | **`10,008.8 tok/s`** | **`1.55×` (`+54.6%`)** | `20.17 → 13.096 s` | `43.6% / 55%`, `332 W` |
+| **256K (`262,144`)** | `5,760 tok/s` (`45.51 s`) | **`9,176.7 tok/s`** | **`9,154.8 tok/s`** | **`1.59×` (`+59.3%`)** | `45.51 → 28.635 s` | `45.4% / 57%`, `337 W` |
+| **512K (`524,288`)** | `4,957 tok/s` (`105.76 s`) | **`8,172.1 tok/s`** | **`8,159.2 tok/s`** | **`1.65×` (`+64.9%`)** | **`105.76 → 64.257 s` (`-41.5 s`)** | `45.0% / 55%`, `334 W` |
+
+- **`/v1/responses`（含非 8K 对齐尾块 + 聊天模板）**：`8,190 tok` **`14,659.1 tok/s`**（`0.625 s`）、`65,503 tok` **`9,542.2 tok/s`**（`6.92 s`）、`262,280 tok` **`7,750.7 tok/s`**（`33.93 s`，含 136-tok 余块）、`524,395 tok` **`7,782.9 tok/s`**（`67.58 s`，跨入 `bkt=5120` 桶无缝通过）。
+- **离线全模型对照（Card 0，`Qwen4-35B-A3B-Gaudi2-FP8`）**：
+  - 随机 token 预热：`8K` **`14,735 tok/s` (`0.56 s`)** vs 基线 `9,906`（`+48.7%`）；`64K` **`10,375`** vs `7,187`（`+44.4%`）；`128K` **`9,872`**；`256K` **`9,036`** vs `5,855`（`+54.3%`）；`512K` **`8,044 tok/s` (`65.18 s`)**。
+  - 英文技术长文预热：`8K` **`14,753`**、`16K` **`13,792`**、`32K` **`11,962`**、`64K` **`9,846`**、`128K` **`9,983`**、`256K` **`9,121`**、`512K` **`8,031–8,051 tok/s` (`65.12–65.28 s`)**；`802,816` tok（`6,272 > 6,144` 块 BF16 回退验证）**`PASS`**（`118.27 s`, `6,788 tok/s` 冷跑，峰值显存 `97,059 MiB`）。
+
+### 14.3 逐模块剖析变化（`detail` 模式，随机 token，含约 `180 ms` 同步探针开销）
+
+| 模块 | `ctx=0` (base → P9-r1) | `ctx=253,952` (base → P9-r1) | 二轮补充微基准增益（已合入） |
+|---|---:|---:|---|
+| `moe_experts` (40L) | `463.6 → 195.2 ms` (`2.37×`) | `479.4 → 196.3 ms` (`2.44×`) | `chunk=256→768`: `185.2 → 161.7 ms` (`-23.5 ms`) |
+| `hc_total` (81×) | `162.1 → 105.6 ms` (`1.54×`) | `164.3 → 105.4 ms` (`1.56×`) | — |
+| `gdn_conv` (30L) | `47.9 → 36.5 ms` (`1.31×`)* | `48.8 → 37.0 ms` (`1.32×`)* | 裸核微基准 `47.9 → 14.3 ms` |
+| `gdn_core` (30L) | `138.7 → 121.0 ms` (`1.15×`) | `140.8 → 121.8 ms` (`1.16×`) | — |
+| `gdn_out` (30L) | `44.1 → 42.8 ms` | `44.7 → 42.7 ms` | `rms_norm_fast + BF16 silu`: `55.7 → 13.5 ms` |
+| `qsa_indexer` (10L) | `22.6 → 30.9 ms` | `373.0 → 225.8 ms` (`1.65×`) | 稀疏 prose 10% 命中可低至 `142.9 ms` |
+| `qsa_sparse` (10L) | `99.0 → 81.1 ms` (`1.22×`) | `554.5 → 449.5 ms` (`1.23×`) | 编译 KV 量化：`256K -47.6 ms` / `512K -92.8 ms` |
+
+*\*注：`detail` 模式 `gdn_conv` 区间包含 `rearrange_mixed_qkv` 及前后 `@dynamo.disable` 同步断点。*
+
+### 14.4 Phase 9 线上 `:8000` 全量功能、NIAH、精度与日志健康回归
+
+| 验证项 | 实测结果 | 状态 |
+|---|---|---|
+| **在线 135K HTTP NIAH (`135,645` tok, 50% 深度)** | **`14.36 s`（`9,444.6` wall / `9,520.8 tok/s` engine，较 Ph8 `+42.7%`）**，精确召回 `'ZENITH-9184-SAPPHIRE'` | **PASS (`100%`)** |
+| **在线 534K HTTP NIAH (`533,991` tok, 50% 深度)** | **`71.17 s`（`7,502.8` wall / `7,525.9 tok/s` engine，较 Ph8 `+50.7%` / `-35.8 s`）**，精确召回 `'HELIOS-6273-EMERALD'` | **PASS (`100%`)** |
+| **离线 135K / 534K NIAH & 800K 回退验证** | `135K` `'AURORA-7429-COBALT'`、`534K` `'ORION-5831-QUARTZ'` 精确召回；`802,816` tok 跨 `6144` 块 BF16 回退零 OOM | **PASS (`100%`)** |
+| **相对全关闭基线 (`=0`) 精度对齐** | `math_short (25)` & `prose_8k (8,167)` **`16/16` 逐 token 精确一致**；`24K` & `72K` `top1_match=True`（4/4） | **PASS** |
+| **BS=1 SSE Decode（线上，零回退）** | Code greedy **`182.2 tok/s`**（TTFT `127 ms`）、Prose greedy **`151.5 tok/s`**（`126 ms`）、Prose non-greedy **`134.4 tok/s`**（`123 ms`）；离线 greedy BS=1 **`185.8 tok/s`** / BS=8 **`507.0 tok/s`** | **PASS** |
+| **Vision / Tool Calling / Reasoning / CORS / SIGPIPE** | Vision **`0.22 s`**（左红圆右蓝方）；`get_weather({"city":"Tokyo","unit":"celsius"})`；Reasoning `17*23+19=410`；CORS `*`；SIGPIPE 断连后返回 `'SERVER_ALIVE'` | **ALL PASS** |
+| **日志健康 / 内存 / 缓存** | `ERROR = 0`、`GDN_COMPACT_WARN = 0`、`recompile_limit = 0`、`var_to_val = 0`、`defrag = 0`；Card 1 空闲 `93,726 / 98,304 MiB`（534K 峰值 `97,560 MiB`），Card 0 空闲 `768 MiB`；Host RAM `7.6 / 94 GiB`（余 **`83 GiB`**）；Recipe Cache **`262 MiB`** | **ALL PASS** |
+| **自动化单元测试（CPU + HPU + 20 核 TPC-C）** | **`198 passed, 0 failed` (`33.00 s`)**（含 Kernel #20 `fullgraph=True` 33 ops 零断点、单/多 chunk 精确 Top-512、排序鸽巢 MoE 均匀/偏斜/单专家对齐、Conv/GDN/HC/FP8 SDPA 与 `t_q=16` BF16+FP8 双路径） | **100% PASS** |
+
+### 14.5 验收部署指纹（`status: "accepted_committed"`）
+
+- **代码仓库**：`vllm-gaudi`（分支 `feat/gaudi2-qwen4-35b-a3b`，基线提交 `ebabe12423f80d4ee55013f05fb092f38a978cec`，**验收提交 `b3a0e53102e50e12371dfb3841fab55bf2ca4279`**）
+- **暂存 diff SHA-256**：含既有暂存 `examples/qwen4_service.sh` 为 `c8af94d1a76baeb7dedbc74f3d500ea14725781964ccd49aabd97b1ab5ec259b`；仅本次 12 文件为 `d598c17a5c58b7c07c55942de2e8b4c174ebd14835886c80242fd5807f1437d9`
+- **已部署构建产物 SHA-256**：`libvllm_qwen4_tpc_bundle.so` `1621f19d83adef0fedef36158f5b28f70234247e6b5e80e5e1ceab050c2ef686`；`vllm_qwen4_tpc_bridge.so` `f94325cdb8d8ba70af790e2fa5d0fe654bb7b2b02e57091a3206f39440b2b291`
+- **已部署 12 文件 SHA-256**（与本地暂存区 `sha256sum -c` 12/12 `OK`）：
+  - `vllm_gaudi/models/qwen4_moe.py`: `78ef001d8e835992c4d965a737484e58577b2af3b7f4f30f5efc26cedd75a623`
+  - `vllm_gaudi/models/qwen3_5.py`: `fc2fa1269e2185315e1ab574b5354df476cdcde7149c7acf1c90da27e6f16665`
+  - `vllm_gaudi/ops/hpu_moe_combine.py`: `ed412237064db4e903be97a81750ab58e2a8d0593e132fd7e83bde32283ce2be`
+  - `vllm_gaudi/ops/causal_conv1d_pytorch.py`: `57f327cdff3b3e9a131bd4b1fcb1a3ceaf7739321629f4602ae9e9199ecce746`
+  - `vllm_gaudi/ops/hpu_gdn_pytorch.py`: `4457f8af3ec6506068eb2871693977c8235de4208d43f12a5d58ae12fa07acee`
+  - `vllm_gaudi/ops/hpu_qwen4_tpc/vllm_qsa_prefill_topk_summed.c`: `b77563825a39557b729deb8ec027ad02e9787b3acebbead4d43e0c2d40f390a4`
+  - `vllm_gaudi/ops/hpu_qwen4_tpc/__init__.py`: `31d30e0ba55940d660e332bda4ec875502f5aa288fbfa917451fac742f3f7943`
+  - `vllm_gaudi/ops/hpu_qwen4_tpc/bridge.cpp`: `e55fc060902f39ed568f4a1ee9b381d478af58df9c508b5a385a1c5900305c17`
+  - `vllm_gaudi/ops/hpu_qwen4_tpc/glue.cpp`: `bfa2a3559310180155205c6139031c92808d27bda498742718bf111cc8dbc150`
+  - `tools/build_qwen4_tpc.py`: `8d99d15e10fb3f5a76e8bbf05bc921b133fdd52c072485d61f8b9c952ae93288`
+  - `tests/unit_tests/test_hpu_qwen4_tpc.py`: `d77b4c2508a25382955da7b49cc8f33fd1e136c55d527d2cfd57d71c4a39f86a`
+  - `tests/unit_tests/test_hpu_qwen4_moe.py`: `f237d75ac6ffc3be641979bb02f15a4bf621780462056f12f966e17a5a6dc048`
+- **服务运行位置**：单卡 Gaudi2 HL-225 Card 1（`module_id=6`，`:8000`），元数据已写入 `<SERVER_HOME>/vllm-hpu/.run/deployed-version.json`，Card 0（`module_id=7`）保持空闲。
