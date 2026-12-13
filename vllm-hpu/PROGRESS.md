@@ -1,0 +1,167 @@
+# 当前状态、优化里程碑与后续方向（vLLM-Gaudi / Qwen4）
+
+更新于 2026-12-13（Asia/Shanghai）。本文件汇总 `vllm-gaudi` 在单卡 Intel Gaudi2 上的线上部署状态、历次关键优化里程碑与完整调查交付记录，以及后续高杠杆优化方向与实测淘汰路径重测条件。
+
+---
+
+## 1. 当前线上状态
+
+| 项目 | 当前值 |
+|---|---|
+| 线上服务与目录 | `http://<VLLM_HOST>:8000`（单卡 Card 1 `module_id=6`，Card 0 `module_id=7` 保持空闲）· `<SERVER_HOME>/vllm-hpu/vllm-gaudi` · 模型 `<SERVER_HOME>/models/Qwen4-35B-A3B-Gaudi2-FP8` |
+| 已验收产品提交 | **`a0f755e138ea6080d290f7e743dfadbdd73e0556`**（Phase 10 并发 Decode 专项优化，状态：**`accepted_committed`**，基线 `vllm-gaudi@6c0cb09fa7d722048d0f9aa7427518976f14c108`，暂存 diff SHA-256 `9be202397b39172c207f653f68ed9e505d4c936cb64cc33be11503a36bbbee13`，元数据已写入 `<SERVER_HOME>/vllm-hpu/.run/deployed-version.json`） |
+| 上一已验收提交 | `vllm-gaudi@b3a0e531`（Phase 9 Prefill 极限优化，合入 `main@b38c73b` 并补齐 Docker 打包至 `6c0cb09`） |
+| 运行环境 | 单卡 Gaudi2 HL-225（`98,304 MiB` HBM2E）、Habana `1.24.2-52a555d`、Python 3.10、PyTorch `2.13.0a0+git2469d18`、eager `PT_HPU_LAZY_MODE=0`、`async_scheduling=True` + `HPUAsyncScheduler`、`max_model_len=1048576`、`max_num_seqs=12`、`MTP K=2` |
+| 生产 TPC-C 算子库 | **21 核**（单文件代理 `libvllm_qwen4_tpc_bundle.so` + `vllm_qwen4_tpc_bridge.so`，`tools/build_qwen4_tpc.py --check` PASS，完整兼容持久化 Recipe Cache） |
+| 自动化回归与健康 | 全量 HPU+CPU 单元测试 **`211 passed, 0 failed` (`49.68 s`)**；`VLLM_QWEN4_DISABLE_TPC=1` 无损回退 **`75 passed, 0 failed`**；线上 7/7 功能 + 64K/135K NIAH 全绿；全量矩阵压测后日志 `ERROR=0` / `recompile_limit=0` / `var_to_val=0` / `GDN_COMPACT=0` / `defrag=0`；Card 1 HBM `93,393 / 98,304 MiB`（零泄漏），Host RAM `7.1 / 94 GiB`（余 `84 GiB`），Recipe Cache `347 MiB` |
+
+---
+
+### 1.1 本轮验收交付记录（Phase 10：并发 Decode 吞吐崩塌根因调查与 P0–P2 全栈优化，提交 `a0f755e1`）
+
+- **状态**：`accepted_committed`（已于 2026-12-13 通过人工验收并提交；基线 `6c0cb09fa7d722048d0f9aa7427518976f14c108` → 产品提交 **`a0f755e138ea6080d290f7e743dfadbdd73e0556`**）
+- **验收与部署指纹**：
+  - 代码仓：`vllm-gaudi`（分支 `main`，基线 `6c0cb09fa7d722048d0f9aa7427518976f14c108`，**验收提交 `a0f755e138ea6080d290f7e743dfadbdd73e0556`**）
+  - 暂存 diff SHA-256（19 个文件）：`9be202397b39172c207f653f68ed9e505d4c936cb64cc33be11503a36bbbee13`
+  - 构建产物 SHA-256：`build/hpu/libvllm_qwen4_tpc_bundle.so` `e63b7026a2d971dc2fc858f5eb7114b33cb9cd08a238c80045bcc9660aa518db`；`build/hpu/vllm_qwen4_tpc_bridge.so` `07703e5b6beb8c1cce2b2f37d3d25bbe1714a754353de8bfd67f8eb93376dfad`
+
+#### A. 问题复现与根因调查日记（双卡服务器空闲 Card 1 实测）
+
+- **待诊断现象**（`llm-api-benchmark-report-2026-12-08T04-23-42-344Z.json`，`out=1024, temp=1.0, top_k=20, top_p=0.95`）：
+  - `C=1` 下 `observedDecodeThroughput` 稳定在 `145–187 tok/s`；
+  - `C=2` 下随输入上下文增长一路崩塌：`4K: 202.2 → 8K: 233.2 → 16K: 183.9 → 32K: 157.5 → 64K: 110.5 → 128K: 69.1 → 256K: 36.0 → 512K: 17.3 tok/s`，TPOT 从 `9.35 ms` 恶化至 `62.41 ms`，且 `512K` 两条并发请求 TPOT 极度不对称（`114.86 ms` vs `9.96 ms`）。
+- **已证伪假设（实测排除）**：
+  1. *怀疑 MTP 在 `BS>1` 时接受率损坏*：严格同 prompt A/B 对照下，`BS=1` 贪心接受率 `0.6606 (mean_len=2.321)`，`BS=2` 双请求 `0.6601 (mean_len=2.320)`，4K 异构双请求 `0.5536` 与单请求均值 `0.5474` 一致；历史日志波动仅来自文本内容可预测性差异。
+  2. *怀疑 Python Tokenizer 阻塞主循环*：实测 `Qwen4Tokenizer` 编码 `215K` tokens 仅需 `32.9 ms`（`6.5M tok/s`）。
+- **经实测确认的 4 层真实根因**：
+  1. **【隐蔽前置 Bug，上线验证阶段定位】MTP `draft_vllm_config` 静默篡改主引擎 `async_scheduling = False`**（`vllm_gaudi/models/qwen4_moe.py:6288`）：
+     - `dataclasses.replace(vllm_config, model_config=spec_cfg.draft_model_config)` 仅浅拷贝顶层配置，与主引擎**共享同一个可变的 `scheduler_config` 对象**；`VllmConfig.__post_init__` 对 `Qwen4ExpMTP` 再次调用 `HpuPlatform.check_and_update_config(draft_vllm_config)`，因草稿模型 `is_qwen4_model == False` 而命中 `platform.py:394`，**在模型加载阶段静默把主引擎的 `async_scheduling` 改写为 `False`**！这同时导致引擎退回同步 `Scheduler`、绕过 `HPUAsyncScheduler`（使 `VLLM_HPU_MIN_PREFILL_CHUNK=2048` 及 P0 策略失效），并额外损失 `~20–30 tok/s` 异步隐藏收益。
+  2. **【主导根因，占长上下文并发跌落 `65–85%`】Prefill-Decode 队头饥饿 + 混合模型串行双 Prefill + 上游 `prefill_capacity_bound` 缺陷**：
+     - 混合模型（`num_mamba_like_layers > 0`）禁用 prefill 合并，`HPUModelRunner` 将 prefill 与 decode 串行执行。每步 `8192`-tok prefill 耗时 `750–1,050 ms`（占 `96%`），仅配 `1` 步 `~12 ms` decode（占 `1.4%`），活跃 decode 被冻在 `~2.5–3.1 tok/s`（`C=2 260K` 暖态 `obs_decode = 27.7 tok/s` vs 全员进 decode 后的 `PURE_DECODE = 245.7 tok/s`，`req[0]` 挨 `37` 次 `950.9 ms` 冻屏，TPOT `70.98 vs 7.37 ms`）。
+     - 当残余预算塞进第二个 prefill 时，runner 串行跑两次 prefill，导致 `8K C=2` TTFT 直接翻倍（`0.67 → 1.35 s`）及 `C=4 64K` 暖态 `1,647.5 ms` 双倍尖峰；且混合步扣减 `3×BS` 后的 `8189` 非 128 对齐块会触发未预热 QSA Tile-Union 分桶（冷态 `3.45–7.03 s` 编译毛刺）。
+     - Card 1 实测 chunk 大小效率证实直接缩 chunk 到 `2048` 会白白损失 `26.8–28.5%` prefill 吞吐（`64K: 10,744 → 9,724 → 7,683 tok/s`，`130K: 9,982 → 8,992 → 7,305 tok/s`）；而零代码试跑上游 `--prefill-schedule-interval 32`（A/B 1）虽立即将 `C=2 260K` 从 `27.7 → 85.9 tok/s`（`3.1×`），却在 `C=4 64K` 暴露上游 `scheduler.py:787` 的 `prefill_capacity_bound = True` 陷阱（仍有 waiting 请求时直接关闭 `defer_prefills`）。修复该条件并限制单步最多 1 个 prefill（A/B 2）后，`C=2 130K` / `C=4 64K` 卡顿与 TPOT 立即大幅改善（见 [BENCHMARKS.md §15.1](BENCHMARKS.md)）。
+  3. **【并发中段重编译 & TorchDynamo `recompile_limit=8` 悬崖】**：
+     - `hpu_model_runner.py` 的 `_get_compiled_qwen4_decode_prep_fn` 将未分桶的实时 `(prev_B, drafts_bsz)` 编入缓存键，每次并发数增减触发 `218–274 ms` 重编译 + `batch_as_strided` 告警。
+     - `hpu_rejection_sampler.py` 即使按形状字典缓存多个 `torch.compile(_impl)` 闭包，由于 Python 闭包**共享同一份 `PyCodeObject` (`__code__`)**，TorchDynamo 跨过 8 档形状即触发 `recompile_limit=8`，`BS=8/12` 非贪心采样静默回退 Eager（暴涨至 `6.20 / 6.62 ms/步`）！
+  4. **【纯并发 Decode 算子天花板（`BS=4..12`、`128K–256K`）】**：
+     - 暖态纯并发 Decode 步延迟从 `BS=1: 13.16 ms` 升至 `BS=4: 22.14 ms`、`BS=8: 36.16 ms`、`BS=12: 48.11 ms`：40L TPC-C MoE 占 `target_fwd` 增量的 `71%`（`3.40 → 25.15 ms`），10L QSA Decode Indexer 在 `256K` 下因同一请求 `L=3` 投机 token 重复扫描 3 遍 `comp_packed` 从 `1.49 → 11.81 ms`，非贪心全词表 `torch.topk(248320)` 在 `BS=12` 占 `2.73 ms`。
+
+#### B. 核心落地改动（1 项既有 Bug 修复 + P0 + P1 + P2a/P2b/P2c，共 19 个文件）
+
+1. **MTP `draft_vllm_config` 异步调度篡改修复**（`vllm_gaudi/models/qwen4_moe.py`、`vllm_gaudi/platform.py`）：
+   - `replace(vllm_config, model_config=spec_cfg.draft_model_config, scheduler_config=copy.copy(vllm_config.scheduler_config))` 隔离可变 `scheduler_config`（保留 `speculative_config` 通过 `EngramConfig` 校验），彻底恢复 Qwen4 `MTP K=2` 真正的 `async_scheduling=True` 与 `HPUAsyncScheduler`；同时 `_maybe_use_hpu_scheduler` 在同步配置下只要设置了任意 `VLLM_HPU_*` 预填充调度环境变量也自动启用 `HPUScheduler`。
+2. **P0 — 共享 `HPUScheduler` / `HPUAsyncScheduler` 并发 Decode 优先 + 单步单 Prefill + 128 对齐调度**（`envs.py`、`hpu_scheduler.py`、`hpu_async_scheduler.py`、`serve_qwen4_35b_a3b_gaudi2.sh`）：
+   - 新增 3 个默认关闭（生产脚本开启）的环境变量：`VLLM_HPU_MAX_PREFILLS_PER_STEP=1`、`VLLM_HPU_PREFILL_SCHEDULE_INTERVAL=64`、`VLLM_HPU_PREFILL_CHUNK_ALIGN=128`。
+   - **按 Token 比例缩放的等待步数**：对已在进行中的长文续块或 `>= max_batched` 重块要求完整 `N-1=63` 步纯 decode 信用；对 `< max_batched` 新到达短 prompt 按 `required = ((N-1) * min(rem, max_batched)) // max_batched` 线性缩放（`~100 tok` 需 `0` 步、`~1K tok` 仅需 `7` 步），既保住短 prompt 瞬时并发爬坡至 `BS=4..12`（零串行化），又给 `4K–512K` 重预填充提供完整 decode 突发保护。
+   - 推迟预填充期间临时清空 `prefill_capacity_bound = False`（根治上游 `C>=3` 失效），通过信用累加器 `_hpu_decode_only_steps` 与防饿死标志 `_hpu_force_release_prefill` 保证无死锁；`_reserve_prefill_lookahead` 内严格限制单步最多 1 个 prefill 并将非终部分 chunk 向下对齐至 `128` 消除 `8189` 尾偏移。
+3. **P1 — 固定容量 Decode Prep 填充 + 唯一 `PyCodeObject` 编译**（`hpu_model_runner.py`）：
+   - `_pad_qwen4_decode_prep_tensor` 将 `prev_sampled`、`prev_nv_hpu`、`prev_rv_hpu`、`drafts_hpu` 统一填充至固定 `[prev_cap, prev_cols]` `int32`（`prev_cap = max(max_num_seqs, B, ...)` = `12`），保留向后兼容旧 `prev_bsz/drafts_bsz` 签名，并用 `types.FunctionType(code.replace(co_name=...), ...)` 为每个桶克隆独立 `PyCodeObject`，彻底消灭并发切换 `218–274 ms` 重编译毛刺。
+4. **P2a — 融合 3-Query 共享扫描 QSA Decode Indexer Stage-1**（`vllm_qsa_idx_s1.c`、`glue.cpp`）：
+   - 2D 网格 `[num_chunks, bsz]` 在**单次 `comp_packed` HBM 扫描**中同时完成最多 `L=3` 个投机 query 的打分与 5-pass 128-lane VLM 常驻 BF16 基数筛选（`B_TILE=16`、`72 KiB <= 80 KiB` VLM、严格 **0-LUT**），输出精确 FP32 分数交精确 FP32 `vllm_qsa_idx_s2.c` 合并。10L `qsa_idx_topk512` 在 `256K BS=1..12` 全档提速 **`1.21–1.29×`**（`BS=12`: `11.81 → 9.15 ms`，`-2.66 ms/step`）。
+5. **P2b — 4 路 VPU 流水线 `vllm_moe_fp8_w13_silu.c`**：
+   - 新增 4 行同时计算 `dot_4rows_pack` 与 4 路交错 `fold16`，掩盖 Gaudi2 VPU 4 周期 MAC 延迟并将 `x_vlm` 读减半。40L 编译态 MoE 在 `T=3..36 (BS=1..12)` 全档提速 **`1.07–1.13×`**（`w13` 单独 **`1.18×`**，`T=36: 24.61 → 22.54 ms`，`-2.07 ms/step`）。
+6. **P2c — 第 21 枚 TPC-C 核 `vllm_vocab_topk_bf16.c` + 采样器 `recompile_limit=8` 根治**（`vllm_vocab_topk_bf16.c`、`params.h`、`glue.cpp`、`bridge.cpp`、`__init__.py`、`build_qwen4_tpc.py`、`hpu_rejection_sampler.py`）：
+   - 24 核 0-VLM 0-LUT 精确 BF16 Top-K（`k=64/256`）直接按索引读取 `[R_in, V]` logits（消除 `index_select` 拷贝与慢 `torch.topk`，7 组极端边界 `max_val_diff=0.0`，支持 `VLLM_QWEN4_DISABLE_TPC_SAMPLER=1` 回退）；同时以 `_clone_fn_with_unique_code` 彻底消除 TorchDynamo `recompile_limit=8` 悬崖（24 种形状 `0` 告警）。
+   - 编译态非贪心拒绝采样（`V=248,320`）：`BS=8` 从原 Eager 悬崖 `6.20 ms`（编译 PyTorch `1.68 ms`）降至 **`0.564 ms`（`2.98×` vs 编译 PT / `11.0×` vs 悬崖）**；`BS=12` 从 `6.62 ms`（编译 PT `2.73 ms`）降至 **`0.876 ms`（`3.11×` vs 编译 PT / `7.6×` vs 悬崖）**！
+
+#### C. 本轮实测淘汰路径（未合入）
+
+- **小瓦片鸽巢 MME（`tile_sz=4/8/16`）用于 `T=3..36`**：`index_select` 权重搬运开销达 `17.6–32.5 ms`，全面败于零拷贝流式 TPC（`2.97–24.6 ms`）。
+- **零拷贝专家分组 TPC-C MoE（`w13_grouped` + `w2_grouped`, `G_MAX=4`）**：精度逐位对齐（`cos=0.999998`），但实测反慢 **`0.40–0.76×`**（`T=36` 偏斜 `32.31` vs `24.61 ms`、均匀 `41.48` vs `24.34 ms`），证实低 `T` TPC MoE 是 **VPU 流水线受限**而非纯 HBM 带宽受限。
+- **`w2_reduce` 4 行同步 MAC**：与既有 4 路 `q0..q3` 循环叠加引发 VRF 压力，`10.91` vs `10.68 ms` 略慢，已回退。
+- **QSA `s1` v2（`k_vlm[32]` 动态广播 `18.92 ms`）/ v3（3D 网格 `10.75 ms`）** 与 **QSA `s2` BF16 基数**（1 BF16 ULP `0.0625` 边界 tie 翻转破坏精确单测且 `s2` 启动受限零收益）：均淘汰，保留 2D 融合 3-query `s1`（`9.15 ms`）+ 精确 FP32 `s2`。
+- **平坦（非按 Token 比例）`INTERVAL=64`**：会把 `BS=4 × 100 tok` 并发短聊天串行退化为 `BS=1`，已升级为按 token 比例缩放。
+
+#### D. 关键实测结果汇总（线上 Card 1 `:8000` 暖态，详情见 [BENCHMARKS.md §15](BENCHMARKS.md)）
+
+- **长上下文 `C=2 × 4K–512K`（`out=1024, temp=1.0, top_k=20, top_p=0.95`）vs 原始问题报告**：
+  - `C=2 128K`: `obsDecode` `69.1 → 110.7 tok/s`（**`1.60×`**），TPOT `18.93 → 12.09 ms`，总墙钟 `55.17 → 43.77 s`；
+  - `C=2 256K`: `obsDecode` `36.0 → 111.9 tok/s`（**`3.11×`**），TPOT `31.94 → 11.86 ms`（**`2.69×`**），卡顿次数 `37 → 8` 次，总墙钟 `104.86 → 79.96 s`；
+  - `C=2 512K`: `obsDecode` **`17.3 → 104.8 tok/s`（`6.06×`）**，TPOT **`62.41 → 12.16 ms`（`5.13×`）**，卡顿次数 `64 → 8` 次（max `823 ms`），总墙钟 **`230.77 → 163.97 s`（直降 `66.8 s`）**；
+  - `C=1 4K–512K` 零回退（`156.9–198.0 tok/s`，`0` 卡顿，`512K` 墙钟 `122.14 → 81.86 s`）。
+- **高并发 `C=4 × 64K` (`out=512, temp=1.0`)**：TPOT 从基线 `53.98 ms` 压至 **`9.62–9.66 ms`（`5.6×`）**，最大单步卡顿从 `4,948 ms` 降至 **`767 ms`（`6.45×`）**，每路均稳态 `103.7–177.4 tok/s`。
+- **纯并发 Decode 扩展性（`~70 in / 512 out`，全部 12 档 `0` 次 >200 ms 卡顿）**：
+  - Greedy：`BS=1: 197.7`、`BS=2: 351.9`、`BS=4: 424.6`、`BS=6: 507.7`、`BS=8: 513.0`（较 Ph8 `+21.6%`）、**`BS=12: 550.7 tok/s`**（较 Ph8 `470.0` **`+17.2%`**，`maxStall` `1,279 → 161.6 ms` = `7.9×` 更平滑）；
+  - Non-Greedy（`temp=1.0, top_k=20, top_p=0.95`）：`BS=1: 176.5`（较 Ph9 `134.4` **`+31.3%`**）、`BS=2: 256.4`、`BS=4: 384.2`、`BS=6: 400.9`、`BS=8: 459.2`（较 Ph8 `+19.8%`）、**`BS=12: 496.1 tok/s`**。
+- **交互式短 Prompt 响应性 & 全功能回归**：后台 1024-tok 活跃 decode 期间插入 1K 短 prompt，TTFT 稳定 **`231 ms`**（后台仍维持 `171.7 tok/s`）；Greedy 确定性 / Reasoning / Tool Calling / Vision (`0.41 s`) / CORS / 64K NIAH (`10,828 tok/s`) / 135K NIAH (`8,510 tok/s`) **7/7 ALL PASS**；全量单测 **`211/211 PASS`** + `DISABLE_TPC=1` **`75/75 PASS`**。
+
+#### E. 已部署 19 文件 SHA-256（本地暂存区与服务端 `<SERVER_HOME>/vllm-hpu/vllm-gaudi` 19/19 逐位一致）
+
+- `examples/serve_qwen4_35b_a3b_gaudi2.sh`: `00a63f57057349b1851f0a39ae87601bfc828bfda156025bfda12ec97d9cc264`
+- `tools/build_qwen4_tpc.py`: `be1b6b9942edf87111d8b938f5c0ea4e28fea4370e3bbe37fe4042b512fa908d`
+- `vllm_gaudi/envs.py`: `caf32a9671eefa4ceb33d6a082e2584301de8ec2141d7c8c85baa0b4b668870c`
+- `vllm_gaudi/models/qwen4_moe.py`: `dd3b685e00d72e7a45692b11447cebc8c83ae4dff86bfb78e17f7929d1d726b1`
+- `vllm_gaudi/ops/hpu_qwen4_tpc/__init__.py`: `c48b382d165ebc5c3552ac288aba009b4806ebec87debc5a5450565a2597710a`
+- `vllm_gaudi/ops/hpu_qwen4_tpc/bridge.cpp`: `ffc7f56cc0e42e43f24611858efa671064ea53fd5f9264fafded48622ecacb57`
+- `vllm_gaudi/ops/hpu_qwen4_tpc/glue.cpp`: `e5927e352866e5cb3e15bae778a529ae86abd30c8714dcdd90cb9ae7ee7c8d47`
+- `vllm_gaudi/ops/hpu_qwen4_tpc/params.h`: `6961e3a4c365f764f731c4284502773e7be776f9fa75c7482e8a55f3ee17fd58`
+- `vllm_gaudi/ops/hpu_qwen4_tpc/vllm_moe_fp8_w13_silu.c`: `2b893399da4e951ecd6f6ae19e2240602087af3c680edfec7ff316b0c8106ba4`
+- `vllm_gaudi/ops/hpu_qwen4_tpc/vllm_qsa_idx_s1.c`: `9d687261d2f6f5d683d4202d4e5ca732f9b2a8e58fd75ba548d703f42498ac11`
+- `vllm_gaudi/ops/hpu_qwen4_tpc/vllm_vocab_topk_bf16.c`: `adfaa2bcc33f213a0dbef0391c9667e75e440834a58a5307ddd244369963a4b0`
+- `vllm_gaudi/platform.py`: `f48a480369fe425f65085cb3d83969f0b8fba0f7be0798cf099a5f490bb8b854`
+- `vllm_gaudi/v1/core/sched/hpu_async_scheduler.py`: `61d877f0682341e1c5ef1f14deff441a007018168766fe569b596d3bcc5f2798`
+- `vllm_gaudi/v1/core/sched/hpu_scheduler.py`: `c53d2f7fc35ad7736eb71d7a05a5e93b0efe92ef4100edb5bcc704eca579e57f`
+- `vllm_gaudi/v1/sample/hpu_rejection_sampler.py`: `4dcf6dab713f3d4eb5cb3c00a22d704749cf9426b932feb9c60bde9d227ea6c0`
+- `vllm_gaudi/v1/worker/hpu_model_runner.py`: `4e45e51292c82cd1c130e56c0c9617d5c37c84842a1aa0cce47cce164b15c66e`
+- `tests/unit_tests/test_hpu_concurrent_scheduler.py`: `fd474a7649a965e8cbc71566b96a07fccd800f125d86afe2f1ddd70a24de910d`
+- `tests/unit_tests/test_hpu_qwen4_decode_prep.py`: `df24c78d16ccaeda18fae4c9d706f1a2d38c3d0d5443f5a79d6a771d2cf92f01`
+- `tests/unit_tests/test_hpu_qwen4_tpc.py`: `a15512719db25332df56bf174adc6c3cd50ae0c995f2f685c8d6be73941baf89`
+
+---
+
+### 1.2 上一轮已验收交付记录（Phase 9：Prefill 算力利用率与长上下文 Roofline 深度优化，提交 `b3a0e531`）
+
+- **状态**：`accepted_committed`（已于 2026-12-08 通过人工验收并合入 `main`；基线 `ebabe124` → `b3a0e531` → Docker 打包与宿主修复 `6c0cb09`）
+- **核心改动**：新增 Kernel #20 `vllm_qsa_prefill_topk_summed.c`（`19 → 20` 核，0-LUT，`35 KiB` VLM）、零同步排序鸽巢 3D FP8 Prefill MoE（覆盖 `T<=16384`，`chunk=768`，并修复旧 `moe_bin_pack` 边界错位 bug）、纯 PyTorch SRAM 融合 `HyperConnection`（`T>256`）、行主序零转置 `Conv1d + SiLU`、16H 去重 GDN Prefill、原生 `rms_norm_fast` GDN `RMSNormGated`、单调等价 `topk→softmax` MoE 路由器，以及 QSA Prefill 原生 FP8 `FusedSDPA` + 单张量 K/V 顺序静态编译桶量化（`<=768K`）。
+- **关键实测结果**：线上预热 Prefill 全面跃升——4K `13,477`（`2.68×`）、8K `14,657`（`+43.6%`）、64K `10,862`（`+47.8%`）、128K `10,046`（`+54.6%`）、256K `9,177`（`+59.3%`）、512K `8,172 tok/s`（`+64.9%`，TTFT `105.8 → 64.3 s`）；135K NIAH `9,521 tok/s`、534K NIAH `7,526 tok/s` 100% 召回；`198/198` 单测全绿。
+
+---
+
+## 2. 优化里程碑总表（Phase 1–10）
+
+按时间顺序记录 `vllm-gaudi` 对 `Qwen/Qwen4-35B-A3B` 的全栈适配与优化演进（详表见各专题文档）：
+
+| 日期 | 阶段 / 提交 | 优化主题 | 核心改动 | 关键收益与质量结果 | 专题 |
+|---|---|---|---|---|---|
+| 12-05 | 调研选型 | 推理引擎与 Qwen 审计 | 实证对比 `vllm-gaudi` vs `SGLang`，明确 Habana `1.24.2` 与 `vllm-gaudi` 版本边界及 `Qwen4-35B-A3B` 8 大源码陷阱 | 锁定 `vLLM + vllm-gaudi` 路线与双轨 Roofline 适配计划 | [FRAMEWORK](FRAMEWORK_EVALUATION.md) · [PLAN](QWEN4_35B_A3B_ADAPTATION_PLAN.md) |
+| 12-05..06 | Phase 1–2b | HPU 跑通、区域编译与原地 KV | Eager 首跑通 → `PT_HPU_LAZY_MODE=0` 区域编译、零拷贝 `gather_silu_bf16_moe`、融合 HC `down+inject`、编译图内 QSA 原地 `index_copy_`（`58.5×`）、收敛 30 处 GDN 断点 | BS=1 **`1.78 → 40.84 tok/s` (`22.9×`)**；4K–56K NIAH 4/4 100% 精确命中 | [BENCHMARKS §3–4](BENCHMARKS.md) |
+| 12-06 | Phase 4 / 4.5 | `dynamic=False` + Selective FP8 + 1L MTP + 1M HBM PLE | 全层 `dynamic=False` 静态图；`moe_lmhead` Safe FP8（`≤0x76` 零 NaN，省 `30.4 GiB` HBM）；1L MTP `K=2` 投机解码；20.5B PLE 量化为 `19.07 GiB` HBM FP8 + 紧凑 GDN（`1.58 GiB`）解锁原生 1M 上下文 | BS=1 `40.84 → 60.20 → 68.1–84.7 tok/s`；Host RAM `45 → 7.4 GiB`（`-83%`）；KV 达 `1.36M` tokens | [BENCHMARKS §2–3](BENCHMARKS.md) · [PLAYBOOK §4–5](OPTIMIZATION_PLAYBOOK.md) |
+| 12-06 | Phase 5–6 | 16 枚 TPC-C + 零拷贝 MoE + 2 阶段 QSA + 零重编译 | 单文件代理 `libvllm_qwen4_tpc_bundle.so` 落地 16 核 TPC-C（GDN/HC/MoE/QSA/PLE）；全上下文共享 1 张 Decode 图 + 跳过 16 GiB 死 `attn_bias` + `fadvise(DONTNEED)` 根治页缓存驱逐 Recipe | 短文 BS=1 贪心 **`130.4–145.0 tok/s`**（`~15.3 ms/step`）；消除 8K–262K 退化与显存驱逐 | [PLAYBOOK §2, §6](OPTIMIZATION_PLAYBOOK.md) |
+| 12-06..07 | Phase 7 | 17 核 TPC + Prefill 2× 重构 + 融合采样/Prep | Kernel #17 `qsa_prefill_score_topk`（`5.1×`）、Direct-Slice `tc=128` Rec2×2 GDN（`3.19×`）、Regime-1 + Tile-Union 稀疏 GQA、MTP Prefill 快路径（`40×`）、单 DMA+单图 Decode Prep、融合非贪心 Top-K/P 拒绝采样 | BS=1 贪心 **`163–180`** / 非贪心 **`137–162 tok/s`**；Prefill `4,140 → 9,487 tok/s` | [BENCHMARKS §3](BENCHMARKS.md) |
+| 12-07 | Phase 8 (`ebabe124`) | 19 核 TPC + 鸽巢 3D MoE + 全 1M Tile-Union + 防碎块调度 | 零拷贝 TPC MoE 提至 `T≤128` + `MAX_NUM_SEQS=12` 精确分桶；`VLLM_HPU_MIN_PREFILL_CHUNK=2048` 防碎块；Kernel #18/#19 鸽巢 3D Prefill MoE；全 1M 双层 `t_q=32/16` 头共享 Tile-Union；40L 标量 FP8 预填充 | 纯 Decode BS=8 `421.8` / BS=12 `470.0 tok/s`；`C=8 8K` Prefill **`4.09×`**；24/24 并发矩阵零失败；193/193 单测 | [BENCHMARKS §3, §13](BENCHMARKS.md) |
+| 12-08 | Phase 9 (`b3a0e531` → `6c0cb09`) | 20 核 TPC + Prefill Roofline 压榨 + Docker 打包 | Kernel #20 `qsa_prefill_topk_summed`（0-LUT）；排序鸽巢 MoE 扩至 `T≤16384`；纯 PT HC + 行主序 Conv1d + 16H GDN + `rms_norm_fast`；单张量静态编译 FP8 KV 桶量化 + 原生 `fp8_sdpa`（`<=768K`） | 4K–512K Prefill **`13,477 / 14,657 / 10,862 / 10,046 / 9,177 / 8,172 tok/s`**（`+39%..+168%`）；534K NIAH `7,526 tok/s`；198/198 单测 | [BENCHMARKS §14](BENCHMARKS.md) |
+| **12-13** | **Phase 10 (`a0f755e1`)** | **21 核 TPC + 并发 Decode 优先调度 + P0–P2 + MTP 异步修复** | 修复 MTP `draft_vllm_config` 篡改主引擎 `async_scheduling=False`；按 Token 比例缩放的 Decode 优先调度（绕过上游 `prefill_capacity_bound`）+ 单步单 Prefill + 128 对齐；P1 固定容量 Decode Prep；P2a 3-query 融合 QSA `s1`；P2b 4 路 VPU 流水 `w13_silu`；P2c **Kernel #21 `vllm_vocab_topk_bf16`** + 唯一 `PyCodeObject` 根治采样器 `recompile_limit=8` 悬崖 | `C=2 512K` Decode **`17.3 → 104.8 tok/s` (`6.06×`)**、TPOT `62.41 → 12.16 ms` (`5.13×`)；`C=4 64K` TPOT `53.98 → 9.62 ms` (`5.6×`)；纯 Decode **`BS=12 550.7 / 496.1 tok/s`**（`0` 卡顿）；**`211/211`** 单测全绿 | [BENCHMARKS §15](BENCHMARKS.md) · [PLAYBOOK](OPTIMIZATION_PLAYBOOK.md) |
+
+---
+
+## 3. 剩余高杠杆优化方向与边界
+
+单卡 Gaudi2 HL-225 上，纯 Decode（`BS=1 197.7 / 176.5 tok/s`，`BS=12 550.7 / 496.1 tok/s`）、长上下文 Prefill（`8K 14,657 / 512K 8,172 tok/s`）与单卡并发交错调度（`C=2 4K–512K` `105–248 tok/s`）均已逼近单卡共享时间片的物理边界。后续有价值的投入方向如下：
+
+| 优先级 | 方向 | 现状与剩余空间 | 约束与准入条件 |
+|---|---|---|---|
+| **P1** | **双卡 Gaudi2 并行扩展（DP=2 或 Prefill-Decode 分离）** | 当前服务器配备双卡 Gaudi2（Card 0 空闲）；单卡下重 prefill（`~800 ms`）与活跃 decode 仍必须分时共享同一芯片。双卡部署 **DP=2** 可直接令并发总吞吐翻倍，或采用 **1P1D（Card 0 专跑 Prefill + Card 1 专跑 Decode + KV 传输）**彻底消除混排时 `~500–820 ms` 的周期性单步尖峰 | 需实测双卡间 PCIe / RoCE KV 传输延迟是否低于单 chunk prefill 收益；DP=2 接入成本最低、立竿见影 |
+| **P2** | **长上下文非 8K 尾块预热与 QSA Tile-Union 分桶收敛** | `C=1` 首次命中 `18,529`（16K 非对齐尾块）与 `73,897`（64K 非对齐尾块）仍可见一次 `~2–5 s` 冷编译，影响首次 `obsPF`（第二次立即回升至 `>10K tok/s`） | 可在启动预热中补 2–3 个典型中长上下文尾块桶，或进一步对齐 QSA Tile-Union `u_cap` 离散档位 |
+| **P3** | **按语料频次重排的 MTP 词表 Shortlist** | 248K `lm_head` 在 Decode 与 MTP 中仍占可观带宽；此前已证伪朴素前 `64K` ID 截断（丢中文高频词），需离线构造频次重排映射表 | 需实测中英代码多语种接受率损失 `< 1%` 且保持精确目标验证分布 |
+| **P4** | **更高并发批次（`BS > 12`）MoE 算子切换阈值重标定** | 当前 `MAX_NUM_SEQS=12`（`T≤36`）全部由 4 路流水 TPC-C MoE 覆盖；若未来将 `MAX_NUM_SEQS` 放宽至 `24–32`（`T=72..96`），需在 `T=48..128` 重新 A/B 4 路流水 TPC vs 排序鸽巢 3D FP8 MME 的交叉点 | 需配合 HBM KV 容量预算与全并发矩阵回归 |
+
+---
+
+## 4. 失败/撤回候选何时值得重测
+
+汇总 Phase 1–10 全部经实机 A/B 否决的方案，避免后续重复踩坑（仅当**重启条件**满足时才值得重新实验）：
+
+| 历史失败/撤回路径 | 实测否决原因 | 重启条件 |
+|---|---|---|
+| **小瓦片鸽巢 MME（`tile_sz=4/8/16`）用于 `T=3..36`（Ph10）** | `index_select` 拷贝权重至临时张量，40L 耗时 `17.6–32.5 ms`，全面弱于零拷贝流式 TPC（`2.97–24.6 ms`） | 仅当硬件/驱动支持无拷贝 grouped GEMM（指针数组直读分散权重）时重测 |
+| **零拷贝专家分组 TPC-C MoE（`w13_grouped` / `w2_grouped`, `G_MAX=4`, Ph10）** | 精度正确（`cos=0.999998`），但实测反慢 `0.40–0.76×`（`T=36` 偏斜 `32.31` vs `24.61 ms`、均匀 `41.48` vs `24.34 ms`），因低 `T` TPC MoE 为 **VPU 流水线受限**，非纯 HBM 带宽受限 | 仅当单批命中同专家 token 数远大于 4（如 `BS≥32`、`T≥96`）且可改用 MME 瓦片时考虑 |
+| **`vllm_moe_fp8_w2_reduce.c` 4 行同步 MAC（Ph10）** | 与既有 4 路 `q0..q3` 展开叠加造成 VRF 压力，`10.91` vs `10.68 ms` 略慢，已回退 | 新版 `tpc-clang` 改善 VRF 寄存器分配后可复测 |
+| **QSA Decode `s1` v2（`k_vlm[32]` 动态广播）/ v3（3D 网格）& `s2` BF16 基数（Ph10）** | `s1` v2 VLIW 停顿达 `18.92 ms`；v3 `10.75 ms` 慢于最终 2D 3-query 融合版 `9.15 ms`；`s2` BF16 基数因 1 ULP `0.0625` 翻转 3 处边界 tie 破坏精确单测且 `s2` 启动受限 `0.0 ms` 收益 | 不建议重测 |
+| **平坦（非按 Token 比例）`VLLM_HPU_PREFILL_SCHEDULE_INTERVAL=64`（Ph10）** | 对 `~100 tok` 并发短聊天施加 63 步等待会把 `BS=4..12` 串行退化为 `BS=1`；改为按 `min(rem, max_batched) / max_batched` 比例缩放后短长通吃 | 不建议重测 |
+| **All-Main FP8（Decode 小矩阵全量化，Ph4）** | 动态量化每层增加 `30–45 µs` TPC，BS=1 反慢 `10–13 ms/步`（`47.5` vs `57.2 tok/s`） | 仅在 `M≥1024`（已用双精度 Prefill FP8）或引入静态激活 scale 时考虑 |
+| **逐通道 `B_scale [N]` 用于 Prefill `GDN_qkvz`/`QSA_qkv`（Ph8）** | 迫使 Synapse 插入独立 TPC 后缩放 pass，反慢 `+0.8..+7.0 ms`；改 `[1]` 标量尺度后净赚 `1.46–1.57×` | 仅当 `fp8_gemm_v2` 支持内联逐通道 scale 时重测 |
+| **Decode Super-Block（`SB=4/10/20/40`，Ph6）** | 破坏 Synapse 调度与 SRAM 复用：`193.2 → 181.9 / 154.1 / 126.1 tok/s` | 新版 Synapse 消除大图退化时重测 |
+| **手动 GQA 折叠 `fold=True` / 双遍 LSE / Hot-Cold `HC64` / TPC 算分页 GQA（Ph7–8）** | `fold=True` 令掩码流量暴涨 `16×`；双遍 LSE 重读 KV；`HC64` 真实路由不够集中；TPC 算 `275 GFLOPs` 算力不匹配 | 永久放弃 / 仅对更高稀疏度模型重测 `HC64` |
+| **朴素前 `64K` 词表 MTP Shortlist & 1L MTP `K=3`（Ph4–5）** | Qwen4 常用中文延伸至 `~130,560`，前 64K 仅覆盖 `74.51%`；1L `K=3` 第 3 位接受率仅 `9.8–27.5%` | Shortlist 需按语料频次重排；`K=3` 需 2+ 层 MTP 权重 |
+| **自定义 TPC `vllm_gdn_conv_prefill_silu.c` & `gdn_out/qsa_out/shared/router` 标量 FP8（Ph9）** | 2× `float64 tanh` TPC (`18.0 ms`) 慢于原生 BF16 LUT `F.silu` 行主序 PyTorch (`14.3 ms`)；外围投影 FP8 净收益 `-3.9..0.0 ms` | 保持纯 PyTorch 行主序与 BF16 投影 |
+| **MoE 权重标量 scale & `tile_sz=192/256`（Ph9）** | 标量 scale 仅省 `1.3 ms/40L`；`tile_sz=192/256` 耗时 `180 ms` 慢于 `tile_sz=128, chunk=768`（`161.7 ms`） | 保持逐通道 `scale_inv` + `tile_sz=128, chunk=768` |
