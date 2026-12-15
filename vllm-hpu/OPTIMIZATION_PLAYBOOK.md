@@ -209,6 +209,9 @@
 | **自定义 TPC `vllm_moe_pigeonhole_map.c` & 2-Pass MoE 主池 (Ph11)** | 真实路由极端幂律（`ovf256` 中位数 `87.3%`）；路由 TPC 核孤立虽快，进全 MoE 图仅省 `-0.003 ms`（Synapse 已将路由隐藏在 MME/DMA 下） | 仅当硬件支持无拷贝 grouped GEMM 时重测 |
 | **QSA Indexer FP8 打分 / Query 聚类 / FP8 R1 扩 32K (Ph11)** | FP8 `fp8_gemm_v2` 比 BF16 慢 `2.15×` 且召回跌至 `96.15%`；Query 聚类反增 `|U|` `+11%~+57%`；FP8 R1 @ 32K `238.1 ms > 192.9 ms` | 不建议重测 |
 | **Kernel #22 标量 `s_i32_st_g` 与同核 `st_tnsr_sqz → ld_tnsr` (Ph11)** | 跨行 4B 写穿退化至 `466–1299 ms`；同核 SQZ 后回读触发异步 HBM RAW 竞争 | 采用 1D 连续流 SIMD SQZ + 2 阶段 Synapse 同步 #22+#23（`4.0–4.9 ms`） |
+| **MoE 外积 `M=4` 8-ARF 与未分流标量 L0D 读 (Ph12 S0.1)** | Gaudi2 VRF 共 40 槽（仅 8 个 ARF `float256`），`M4_P2` 占满 8 ARF 会令 `tpc-clang` `SIGSEGV`；跨 token 交替 `s_u32_ld_g_inc` 命中 L0D 2 次幂组冲突（`H=2048`/`I=512` 降速 `2.4–12.6×`） | 组长封顶 `M=1..2`（`M1_Q4` 1024B/k-step 达 `1.83–2.06 TB/s`），`M2_P4` 用 `prefetch` + 8 路流水将激活顺序暂存至 1 周期 4 KiB SLM |
+| **GDN 状态 `v_convert_f32_to_bf16_all_b(..., SW_LINEAR)` (Ph12 S0.2)** | `SW_LINEAR` 是编译器 34 条无 VLIW 打包串行伪指令宏，令 BF16 状态（半数流量）反而比 FP32 慢 `1.7×` | 在 `pack/unpack_gdn_state_vk` 预排 `[even 64, odd 64]`，核内改 1 周期硬件原生 `convert.bf16/f32 all_lanes` + 0-LUT 76 KiB VLM 预洗牌，提速 `1.37–1.56×` |
+| **内置 MTP 之上叠加默认开启的 Eager HPU Suffix 覆盖 (Ph12 S0.4)** | Qwen4 1L MTP 在精确代码复制上已达 ~99.5% 接受率（`281.5 tok/s`），默认开启 Eager HPU 覆盖反而因图断点和 H2D 拷贝降速 `-0.8%..-19.3%` | 保留零同步 `SuffixDraftCache` 作为可选开关（`VLLM_QWEN4_SUFFIX_DRAFT=0` 默认关闭），仅在未来 `K>=4` 或完全融合进单图时重测 |
 
 ### 7.2 典型致命 Bug 与秒级定位表
 
@@ -250,7 +253,7 @@
 | `PT_HPU_LAZY_MODE` | `0` | 强制 Eager + `torch.compile(backend="hpu_backend")` 区域编译 |
 | `PT_HPU_ENABLE_SYNAPSE_INPUT_REUSE` | `0` | 防止原地状态更新别名损坏 |
 | `PT_HPU_RECIPE_CACHE_CONFIG` | `<dir>,false,4096,false` | 4 GiB 持久化磁盘 Recipe Cache（需配单文件 `libvllm_qwen4_tpc_bundle.so`） |
-| `GC_KERNEL_PATH` | `build/hpu/libvllm_qwen4_tpc_bundle.so` | 单文件代理 23 核 TPC-C 算子库 |
+| `GC_KERNEL_PATH` | `build/hpu/libvllm_qwen4_tpc_bundle.so` | 单文件代理 27 核 TPC-C 算子库 |
 | `VLLM_HPU_DROP_WEIGHT_PAGE_CACHE` | `1` | 加载后 `posix_fadvise(DONTNEED)` 释放页缓存防 Recipe 驱逐 |
 | `VLLM_HPU_MIN_PREFILL_CHUNK` | `2048` | 禁止低于 2048 tok 的残余预算切碎新并发 Prefill |
 | `VLLM_HPU_MAX_PREFILLS_PER_STEP` | `1` *(Ph10 新增，库默认空)* | 单步最多调度 `1` 条 Prefill，消灭混合模型串行双 Prefill `1.6 s` 尖峰与 `2×` TTFT |
@@ -284,7 +287,10 @@
 | `VLLM_QWEN4_FP8_KV_SHADOW` / `_BLOCKS` | `1` / `4096` *(Ph11 新增)* | 10L 虚拟映射增量分页 FP8 KV 影子缓存（`5.0 GiB` = `524,288` tok，仅 `is_prompt=True` 写，主 KV 保持 `1,058,833` 无损 BF16）；设 `0` 回退按桶重定量 |
 | `VLLM_QWEN4_TPC_TILE_UNION_PACK` | `1` *(Ph11 新增)* | 启用 2 阶段 0-LUT SIMD Kernel #22+#23 去重与 256B 位平面展开（`7.8–9.6×`）；设 `0` 回退纯 PyTorch scatter |
 | `VLLM_QWEN4_HC_FAST_NORM` | `0` *(Ph11 证伪默认关)* | `HyperConnection` `rms_norm_fast` 实验开关（全图下破坏融合反慢 `+33–50 ms/chunk`，保持默认 `0`） |
-| `VLLM_QWEN4_DISABLE_TPC` | `0` | 设 `1` 整体关闭全部 23 枚自定义 TPC-C 算子 |
+| `VLLM_QWEN4_MOE_TRANSPOSED` | `1` *(Ph12 S0.1 新增)* | 加载期原地分片 `uint8` 转置 FP8 路由 MoE 权重为 `[E,K,N]`（零稳态 HBM 增耗），启用 24-TPC 外积 2 TB/s 去重内核 `#24–#27`；设 `0` 回退旧布局 |
+| `VLLM_QWEN4_QSA_PREFILL_MODE` / `_QTILE` / `_MSEL` | `tilemax` / `128` / `768` *(Ph12 S0.3 新增)* | `>16K` 长文 QSA Prefill 默认走实测标定 Tile-Max（`64K–256K` 提速 `1.33–1.59×`，3-NIAH `9/9`）；设 `exact` 一键无损回退逐 token Top-512 |
+| `VLLM_QWEN4_SUFFIX_DRAFT` | `0` *(Ph12 S0.4 门禁默认关)* | 可选零同步 16-gram 精确后缀草稿覆盖（默认关闭，因内置 1L MTP 已覆盖高接受率场景） |
+| `VLLM_QWEN4_DISABLE_TPC` | `0` | 设 `1` 整体关闭全部 27 枚自定义 TPC-C 算子 |
 | `VLLM_QWEN4_DISABLE_TPC_{MOE,QSA,PLE,SAMPLER}` | `0` | 分模块单独关闭 MoE / QSA / PLE / 采样器（#21 `vocab_topk_bf16`）自定义 TPC 核 |
 | `VLLM_QWEN4_DISABLE_BATCHED_PREFILL_MOE` | `0` | 设 `1` 禁用 `128<T<=2048` 鸽巢 3D 批处理 FP8 MoE |
 | `VLLM_QWEN4_DISABLE_QSA_{REGIME1,DEDUP}` | `0` | 分别禁用 `≤16K` Regime-1 与 `16K–1M` Tile-Union 稀疏 GQA |

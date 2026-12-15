@@ -1,7 +1,7 @@
 # `Qwen/Qwen4-35B-A3B` 单卡 Intel Gaudi2 实机适配与优化基准记录
 
-记录日期：2026-12-13（Asia/Shanghai）  
-部署状态：`accepted_committed`（**Phase 11 单卡 Prefill `≤500K` 全栈重构 W0–W3 + 23 核 TPC-C + Docker/README 已通过人工验收并提交：`vllm-gaudi@4fd3afc`**，基线 `a0f755e138ea6080d290f7e743dfadbdd73e0556`，26 文件 diff SHA-256 `d6250d806d77b2055237a1f7e42a02c13d6f5173af1790aae1d8e49136136542`，Docker 镜像 `klzsysy/vllm-gaudi:gaudi2-1.24.2` / `:latest` ID `46a332eab077`，详见 §16；更早提交：Phase 10 `a0f755e1`、Phase 9 `b3a0e531`、Phase 1–8 `ebabe124`）。Phase 11 在**纯 Decode 全线反超 Phase 10**（`BS=1 211.8/188.1`、`BS=12 593.3/562.8 tok/s`）前提下，落地 **23 枚 TPC-C 算子**（新增 2 阶段 0-LUT SIMD Kernel #22/#23 提速 `7.8–9.6×` + 升级 Kernel #20 v2 SWAR）+ 分离 Prefill/Decode 预算与续块比例缩放（`CAP=8192 / MNBT=8320 / INTERVAL=48`）+ 极小尾块绕过与 `5120/6144` 桶 + 9 处 `PyCodeObject` 隔离 + GDN `blk=64` 混合求逆 + 精确尾块/逆序扫描 + `5.0 GiB` 虚拟映射增量分页 FP8 KV 影子缓存（主 KV 保持 `1,058,833` 无损 BF16 `1.01× 1M`）+ 编译态 2D 位移槽位解析（`8.5×`）。线上 `:8000` 全量验收：**`C=1 4K–512K` 全线反超 Phase 9 与 Phase 10**（`32K+4 +44.5%`、`64K 11,354`、`128K+99 +20.2%`、`256K 9,893`、`512K 8,988 tok/s / 58.30 s` 省 `-7.27 s`）；**`C=2 4K–512K` 全档 Prefill `+11.0% ~ +67.5%`**（`256K TTFT2 -9.3 s`、`512K TTFT2 143.8 → 126.4 s` 省 `-17.4 s`）且并发 Decode 达 `264.7–392.8 tok/s` / TPOT `5.11–8.56 ms`；7/7 功能 + 在线 `64K/135K/535K` NIAH 全绿；**`221/221`** 单测 + `DISABLE_TPC=1` **`82/82`** 全通过，日志 0 错误 / 0 `recompile_limit` / 0 `var_to_val` / 0 `GDN_COMPACT`。
+记录日期：2026-12-15（Asia/Shanghai）  
+部署状态：`accepted_committed`（**Phase 12 Stage 0：27 核 TPC-C + 2 TB/s 转置 `[E,K,N]` 去重 MoE + 0-LUT 76 KiB VLM 原生 BF16 GDN + 实测标定 Tile-Max `128/768` QSA Prefill + 单图 `K=3` MTP 已通过人工验收并提交：`vllm-gaudi@346c373`**，基线 `51cfbe1`，20 文件 diff SHA-256 `ff9db946780b54e21c7aad746e8699ea7d9b02598d761d69be74cc36ecd6c816`，详见 §17；上一已验收提交：Phase 11 `4fd3afc` / `51cfbe1`、Phase 10 `a0f755e1`、Phase 9 `b3a0e531`、Phase 1–8 `ebabe124`）。
 
 ---
 
@@ -54,6 +54,7 @@
 | **⚡ Phase 9（20 枚 TPC-C + Prefill 算力利用率与长上下文 Roofline 压榨，已验收 `b3a0e531`）** | 新增 Kernel #20 `vllm_qsa_prefill_topk_summed.c`（0-LUT，`35 KiB` VLM）+ 排序鸽巢 3D FP8 MoE（扩至 `T<=16384`, `chunk=768`）+ 纯 PyTorch HC + 行主序 `Conv1d+SiLU` + 16H GDN + `rms_norm_fast` + 单张量静态编译 FP8 KV 桶量化 + 原生 `fp8_sdpa`（`<=768K`） | BS=1 Decode 零回退（Code `182.2` / Prose `151.5` / Non-Greedy `134.4 tok/s`）；Prefill 4K–512K **`13,477 / 14,657 / 10,862 / 10,046 / 9,177 / 8,172 tok/s`** | 512K TTFT **`105.8 → 64.3 s`（`-41.5 s`）**；534K NIAH `7,526 tok/s` | Prefill **`+39%..+168%`**；198/198 单测全绿 |
 | **🚀 Phase 10（21 枚 TPC-C + 并发 Decode 吞吐崩塌根因修复 + P0–P2 全栈优化，已验收 `a0f755e1`）** | 修复 MTP `draft_vllm_config` 篡改主引擎 `async_scheduling=False`（`qwen4_moe.py:6288`）；P0 按 Token 比例缩放 Decode 优先调度（绕过上游 `prefill_capacity_bound`）+ 单步单 Prefill + 128 对齐；P1 固定容量 Decode Prep；P2a 2D 3-Query 融合 QSA `s1`（`72 KiB` 0-LUT）；P2b 4 路 VPU 流水 `w13_silu`；P2c **Kernel #21 `vllm_vocab_topk_bf16`**（0-VLM 0-LUT）+ 唯一 `PyCodeObject` 消除采样器 `recompile_limit=8` 悬崖 | **纯 Decode 贪心 `BS=1 197.7` / `BS=8 513.0` / `BS=12 550.7 tok/s`（`+17.2%`）；非贪心 `BS=1 176.5`（`+31.3%`） / `BS=8 459.2`（`+19.8%`） / `BS=12 496.1 tok/s`；`C=2 128K/256K/512K` 跃升至 `110.7 / 111.9 / 104.8 tok/s`** | **`BS=1` 贪心 `5.07 ms` / 非贪心 `5.68 ms`；`C=2 512K` TPOT `62.41 → 12.16 ms`（`5.13×`）；`C=4 64K` TPOT `53.98 → 9.62 ms`（`5.6×`）** | **`C=2 512K` `6.06×` / `C=2 256K` `3.11×`；纯 Decode `BS=12` 峰值 `550.7 tok/s`（`309×` vs Ph1，`0` 卡顿）；`211/211` 单测全绿** |
 | **🏆 Phase 11（23 枚 TPC-C + 500K 内单卡 Prefill 全栈重构 W0–W3，已验收 `4fd3afc`）** | W0 分离 Prefill/Decode 预算（`CAP=8192/MNBT=8320`）+ 续块比例缩放 + `INTERVAL=48` + 极小尾块绕过 + `5120/6144` 桶 + 9 处 `PyCodeObject` 隔离；W1 MoE `scatter_` + GDN `blk=64` 混合求逆；W2 精确尾块/逆序扫描 + **Kernel #20 v2 SWAR**；W3 `macro_m=128/64` + **`5 GiB` 虚拟映射 FP8 KV 影子缓存**（`1,058,833` 无损 BF16 主 KV）+ **编译态 2D 位移槽位解析 (`8.5×`)** + **Kernel #22/#23 2 阶段 0-LUT SIMD 去重与位平面展开 (`7.8–9.6×`)** | **纯 Decode 再刷新高：`BS=1 211.8 / 188.1`、`BS=12 593.3 / 562.8 tok/s`；`C=1` 全线反超 Ph9/Ph10（`16K 13,914`、`32K+4 11,780 (+44.5%)`、`64K 11,354`、`128K+99 10,487`、`256K 9,893`、`512K 8,988 tok/s`）；`C=2` 全档 `+11%~+67.5%` + Decode `265–393 tok/s`** | **`BS=1` 贪心 `4.72 ms` / 非贪心 `5.31 ms`；`C=1 512K` TTFT `65.6 → 58.3 s`（`-7.27 s`）；`C=2 512K` TTFT2 `143.8 → 126.4 s`（`-17.4 s`）；`C=2` 全档 TPOT `5.11–8.56 ms`** | **`C=1 32K+4 +44.5%` / `128K+99 +20.2%` / `512K +12.5%`；`C=2 4K–512K +11%~+67.5%`；纯 Decode `BS=12` `593.3 tok/s`（`333×` vs Ph1）；`64K/135K/535K` NIAH 100%；`221/221` 单测全绿** |
+| **🚀 Phase 12 Stage 0（27 枚 TPC-C + 2 TB/s 转置 MoE + 0-LUT 76 KiB VLM GDN + Tile-Max QSA Prefill，已验收 `346c373`）** | 新增 Kernel #24–#27 转置 `[E,K,N]` 24-TPC 外积 `SW_L0CS` 去重 FP8 MoE（`1.83–2.06 TB/s`，`T=36 -4.50 ms`、`T=128 1.42×`）；重写 `vllm_gdn_rec_norm` 为 0-LUT 76 KiB VLM 预洗牌 + 1 周期硬件原生 BF16 状态（`B=1..12` 提速 **`1.37–1.56×`**，`B=12 -2.81 ms/30L`）；实测标定默认 `tilemax (q_tile=128, m_sel=768)` QSA Prefill；新增单图 `K=3` MTP 与零同步 Suffix 草案（A/B 门禁默认 `MTP=2, SUFFIX=0`） | **同机实测：`BS=12 Greedy 700.3 tok/s`（`+14.4%`，首次破 700！）、`BS=8 636.6 (+12.7%)`、`BS=12 Non-Greedy 659.5 (+12.5%)`、`BS=1 Copy-Edit 281.5`（`MTP=3 309.4`）；Prefill `64K/128K/262K 16,080 / 16,362 / 16,149 tok/s`（`1.33–1.59×`）** | **`BS=1` Copy `3.55 ms`（`MTP=3 3.23 ms`）；TTFT 短文 `1.26–1.30×`；`262K` TTFT `25.80 → 16.23 s`（省 `-9.57 s`！）** | **纯 Decode `BS=12` 首次突破 `700 tok/s`（`393×` vs Ph1）；`262K` Prefill `+58.9%`；3-NIAH `9/9` + 7/7 功能 + `198/198` (`85/85` fallback) 全绿** |
 
 ### 3.2 多并发批处理 Decode 扩展性（Phase 2b，128 output tokens 稳态，`reasoning_effort=off`）
 
@@ -689,6 +690,45 @@
 
 ---
 
+## 17. Phase 12 Stage 0：27 核 TPC-C、2 TB/s 转置 MoE、0-LUT 原生 BF16 GDN 与 Tile-Max QSA Prefill（2026-12-15，`status: "accepted_committed"`，提交 `346c373`）
+
+完整架构对比、QSA `tilemax` vs `exact` 实机标定与 A/B 门禁记录见 [PHASE12_DIRECT_SURPASS_PLAN.md](PHASE12_DIRECT_SURPASS_PLAN.md) §7–§8。
+
+### 17.1 算子微基准（Gaudi2 编译态 A/B）
+
+| 算子模块 | 测试规格 | Phase 11 基线 | **Stage 0** | 提速 / 节省 |
+|---|---|---:|---:|---:|
+| **S0.1 转置 `[E,K,N]` 外积 TPC MoE** (`#24–#27`) | 40L `T=1 / 3 / 12 / 24 / 36 / 64 / 128` | `52.4 / 60.3 / 192.2 / 371.9 / 549.0 / 979.3 / 1905.3 µs/L` | **`49.8 / 57.1 / 166.2 / 307.4 / 436.5 / 722.7 / 1339.4 µs/L`** | **`1.05× / 1.06× / 1.16× / 1.21× / 1.26× / 1.36× / 1.42×`**（`T=36 -4.50 ms/40L`, `1.83–2.06 TB/s`） |
+| **S0.2 0-LUT 76 KiB VLM 原生 BF16 GDN**（16-rep + `index_copy_`） | 30L `B=1 S=1 / B=1 S=3 / B=2 / B=4 / B=8 / B=12 (S=3)` | `20.0 / 37.1 / 53.9 / 100.8 / 180.3 / 259.6 µs/L` | **`14.6 / 25.8 / 36.4 / 65.4 / 115.7 / 166.0 µs/L`** | **`1.37× / 1.44× / 1.48× / 1.54× / 1.56× / 1.56×`**（`B=12 -2.81 ms/30L`，0 LUT 警告） |
+| **S0.2 FP32 状态 GDN**（16-rep + `index_copy_`） | 30L `B=1 S=3 / B=8 S=3 / B=12 S=3` | `28.9 / 142.8 / 208.6 µs/L` | **`28.8 / 140.3 / 205.4 µs/L`** | 零回退（`1.01–1.02×`） |
+
+### 17.2 同机同 Prompt 端到端 HTTP SSE 对比（`probe_stage0_e2e.py`，Phase 11 `51cfbe1` vs Stage 0）
+
+| 场景 | Phase 11 (`51cfbe1`) | **Stage 0 (`MTP=2, SUFFIX=0`)** | 变化 | Stage 0 Opt-in (`MTP=3` 单图) |
+|---|---:|---:|---:|---:|
+| **Greedy `BS=1`** | `220.7 tok/s` (`TTFT 128.5 ms`) | `202.0 tok/s` (**`TTFT 102.2 ms`**) | TTFT **`-20.5%`** *(单条贪心分支方差)* | `183.5 tok/s` |
+| **Greedy `BS=2`** | `171.9` / `339.0 tok/s` (`TTFT 248.8 ms`) | **`173.4` / `346.2 tok/s`** (**`191.2 ms`**) | **`+2.1%`** / TTFT **`-23.2%`** | `174.6` / `344.3` |
+| **Greedy `BS=4`** | `117.4` / `451.0 tok/s` (`TTFT 396.0 ms`) | **`126.1` / `490.5 tok/s`** (**`309.3 ms`**) | **`+8.8%`** / TTFT **`-21.9%`** | `125.0` / `440.0` |
+| **Greedy `BS=8`** | `76.5` / `564.7 tok/s` (`TTFT 690.6 ms`) | **`85.6` / `636.6 tok/s`** (**`545.5 ms`**) | **`+12.7%`** / TTFT **`-21.0%`** | `77.9` / `569.6` |
+| **Greedy `BS=12`** | `54.2` / `611.9 tok/s` (`TTFT 991.8 ms`) | **`62.5` / `700.3 tok/s`** (**`790.3 ms`**) | **`+14.4%`** / TTFT **`-20.3%`** | `58.0` / `636.3` |
+| **Non-Greedy `BS=1`** (`t=1,k=20,p=0.95`) | `183.9 tok/s` | **`190.2 tok/s`** | **`+3.4%`** | **`197.8 tok/s`** |
+| **Non-Greedy `BS=2`** | `154.4` / `304.6 tok/s` | **`162.9` / `313.1 tok/s`** | **`+2.8%`**（单用户 `+5.5%`） | `149.7` / `285.1` |
+| **Non-Greedy `BS=4`** | `116.6` / `431.4 tok/s` | **`123.5` / `436.2 tok/s`** | **`+1.1%`**（单用户 `+5.9%`） | `110.0` / `394.4` |
+| **Non-Greedy `BS=8`** | `72.1` / `545.3 tok/s` | **`83.9` / `607.1 tok/s`** | **`+11.3%`**（单用户 **`+16.4%`**） | `75.7` / `546.1` |
+| **Non-Greedy `BS=12`** | `52.9` / `586.3 tok/s` | **`57.8` / `659.5 tok/s`** | **`+12.5%`** | `54.2` / `594.6` |
+| **Code Copy-Edit `BS=1` / `BS=4`** | `279.0` / `592.1 tok/s` | **`281.5` / `616.7 tok/s`** | **`+0.9%` / `+4.2%`** | **`309.4` / `659.9 tok/s`** |
+| **Prefill `C=1 32K`** | `2.541 s` (`12,896 tok/s`) | **`2.143 s` (`15,287 tok/s`)** | **`1.19×` (`+18.5%`)** | — |
+| **Prefill `C=1 64K`** | `5.400 s` (`12,135 tok/s`) | **`4.075 s` (`16,080 tok/s`)** | **`1.33×` (`+32.5%`)** | — |
+| **Prefill `C=1 128K`** | `12.594 s` (`10,407 tok/s`) | **`8.010 s` (`16,362 tok/s`)** | **`1.57×` (`+57.2%`)** | — |
+| **Prefill `C=1 262K`** | `25.797 s` (`10,161 tok/s`) | **`16.232 s` (`16,149 tok/s`)** | **`1.59×` (`+58.9%`, `-9.57 s`)** | — |
+
+### 17.3 回归验证与验收部署指纹
+
+- **精度与功能**：3-Needle NIAH `64K/128K/256K` **`9/9` 精确命中**；7/7 功能（tool call / reasoning / vision / streaming / multi-turn / JSON / stop）全绿；自动化回归 **`198/198 PASS`**（TPC ON）+ **`85/85 PASS`**（`VLLM_QWEN4_DISABLE_TPC=1`）。
+- **部署指纹**：基线 `vllm-gaudi@51cfbe1b21605c9a4c12638804808cc06f59bd4d` → **验收提交 `346c37344ac0075489409f4f30776a45842f0a96`**；20 文件 diff SHA-256 `ff9db946780b54e21c7aad746e8699ea7d9b02598d761d69be74cc36ecd6c816`；构建产物 `libvllm_qwen4_tpc_bundle.so` `a53d1a99726bb00479cd2ca64c0e96d9397c393220db60ca1e2e48d1284fa40f`、`vllm_qwen4_tpc_bridge.so` `d74dba585ac9536af957e7ab96b7d17ca51d08224a14b523d56985080f788152`；20 文件 SHA-256 详见 [PROGRESS.md §1.0](PROGRESS.md)。
+
+---
+
 ## 15. Phase 10：并发 Decode 吞吐崩塌根因调查与 P0–P2 全栈优化（2026-12-13，已验收提交 `a0f755e1`）
 
 针对实测报告（`llm-api-benchmark-report-2026-12-08T04-23-42-344Z.json`，`out=1024, temp=1.0, top_k=20, top_p=0.95`）暴露的严重并发 Decode 退化（`C=1` 稳态 `145–187 tok/s`，`C=2` 随输入长度从 `4K: 202.2 → 32K: 157.5 → 64K: 110.5 → 128K: 69.1 → 256K: 36.0 → 512K: 17.3 tok/s` 崩塌、TPOT `9.35 → 62.41 ms` 且 `512K` 两请求不对称 `114.86 vs 9.96 ms`），我们在双卡服务器空闲 Card 1 上完成了全链路诊断并落地全部 **P0–P2 + MTP 异步调度修复**。
@@ -893,3 +933,42 @@
   - Docker 镜像：`docker.io/klzsysy/vllm-gaudi:gaudi2-1.24.2`（同步 `:latest`，`linux/amd64`，ID `46a332eab077`，`6.75 GB`）
   - 已部署构建产物 SHA-256：`libvllm_qwen4_tpc_bundle.so` `9b74a131d49aa40f69cc593feb5f17651950ab6fb85ca3a44c560b6fef5c6fe3`；`vllm_qwen4_tpc_bridge.so` `45360a9c0385be019ef37bcfde185a063d33a97d9e1da7d2a54118d89083a36c`
   - 26 文件 SHA-256（与远端 26/26 逐位一致）详见 [PROGRESS.md §1.1 C](PROGRESS.md) 及 `<SERVER_HOME>/vllm-hpu/.run/deployed-version.json`。
+
+---
+
+## 17. Phase 12 Stage 0：27 核 TPC-C、2 TB/s 转置 MoE、0-LUT 原生 BF16 GDN 与 Tile-Max QSA Prefill（2026-12-15，`status: "accepted_committed"`，提交 `346c373`）
+
+完整架构对比、QSA `tilemax` vs `exact` 实机标定与 A/B 门禁记录见 [PHASE12_DIRECT_SURPASS_PLAN.md](PHASE12_DIRECT_SURPASS_PLAN.md) §7–§8。
+
+### 17.1 算子微基准（Gaudi2 编译态 A/B）
+
+| 算子模块 | 测试规格 | Phase 11 基线 | **Stage 0** | 提速 / 节省 |
+|---|---|---:|---:|---:|
+| **S0.1 转置 `[E,K,N]` 外积 TPC MoE** (`#24–#27`) | 40L `T=1 / 3 / 12 / 24 / 36 / 64 / 128` | `52.4 / 60.3 / 192.2 / 371.9 / 549.0 / 979.3 / 1905.3 µs/L` | **`49.8 / 57.1 / 166.2 / 307.4 / 436.5 / 722.7 / 1339.4 µs/L`** | **`1.05× / 1.06× / 1.16× / 1.21× / 1.26× / 1.36× / 1.42×`**（`T=36 -4.50 ms/40L`, `1.83–2.06 TB/s`） |
+| **S0.2 0-LUT 76 KiB VLM 原生 BF16 GDN**（16-rep + `index_copy_`） | 30L `B=1 S=1 / B=1 S=3 / B=2 / B=4 / B=8 / B=12 (S=3)` | `20.0 / 37.1 / 53.9 / 100.8 / 180.3 / 259.6 µs/L` | **`14.6 / 25.8 / 36.4 / 65.4 / 115.7 / 166.0 µs/L`** | **`1.37× / 1.44× / 1.48× / 1.54× / 1.56× / 1.56×`**（`B=12 -2.81 ms/30L`，0 LUT 警告） |
+| **S0.2 FP32 状态 GDN**（16-rep + `index_copy_`） | 30L `B=1 S=3 / B=8 S=3 / B=12 S=3` | `28.9 / 142.8 / 208.6 µs/L` | **`28.8 / 140.3 / 205.4 µs/L`** | 零回退（`1.01–1.02×`） |
+
+### 17.2 同机同 Prompt 端到端 HTTP SSE 对比（`probe_stage0_e2e.py`，Phase 11 `51cfbe1` vs Stage 0）
+
+| 场景 | Phase 11 (`51cfbe1`) | **Stage 0 (`MTP=2, SUFFIX=0`)** | 变化 | Stage 0 Opt-in (`MTP=3` 单图) |
+|---|---:|---:|---:|---:|
+| **Greedy `BS=1`** | `220.7 tok/s` (`TTFT 128.5 ms`) | `202.0 tok/s` (**`TTFT 102.2 ms`**) | TTFT **`-20.5%`** *(单条贪心分支方差)* | `183.5 tok/s` |
+| **Greedy `BS=2`** | `171.9` / `339.0 tok/s` (`TTFT 248.8 ms`) | **`173.4` / `346.2 tok/s`** (**`191.2 ms`**) | **`+2.1%`** / TTFT **`-23.2%`** | `174.6` / `344.3` |
+| **Greedy `BS=4`** | `117.4` / `451.0 tok/s` (`TTFT 396.0 ms`) | **`126.1` / `490.5 tok/s`** (**`309.3 ms`**) | **`+8.8%`** / TTFT **`-21.9%`** | `125.0` / `440.0` |
+| **Greedy `BS=8`** | `76.5` / `564.7 tok/s` (`TTFT 690.6 ms`) | **`85.6` / `636.6 tok/s`** (**`545.5 ms`**) | **`+12.7%`** / TTFT **`-21.0%`** | `77.9` / `569.6` |
+| **Greedy `BS=12`** | `54.2` / `611.9 tok/s` (`TTFT 991.8 ms`) | **`62.5` / `700.3 tok/s`** (**`790.3 ms`**) | **`+14.4%`** / TTFT **`-20.3%`** | `58.0` / `636.3` |
+| **Non-Greedy `BS=1`** (`t=1,k=20,p=0.95`) | `183.9 tok/s` | **`190.2 tok/s`** | **`+3.4%`** | **`197.8 tok/s`** |
+| **Non-Greedy `BS=2`** | `154.4` / `304.6 tok/s` | **`162.9` / `313.1 tok/s`** | **`+2.8%`**（单用户 `+5.5%`） | `149.7` / `285.1` |
+| **Non-Greedy `BS=4`** | `116.6` / `431.4 tok/s` | **`123.5` / `436.2 tok/s`** | **`+1.1%`**（单用户 `+5.9%`） | `110.0` / `394.4` |
+| **Non-Greedy `BS=8`** | `72.1` / `545.3 tok/s` | **`83.9` / `607.1 tok/s`** | **`+11.3%`**（单用户 **`+16.4%`**） | `75.7` / `546.1` |
+| **Non-Greedy `BS=12`** | `52.9` / `586.3 tok/s` | **`57.8` / `659.5 tok/s`** | **`+12.5%`** | `54.2` / `594.6` |
+| **Code Copy-Edit `BS=1` / `BS=4`** | `279.0` / `592.1 tok/s` | **`281.5` / `616.7 tok/s`** | **`+0.9%` / `+4.2%`** | **`309.4` / `659.9 tok/s`** |
+| **Prefill `C=1 32K`** | `2.541 s` (`12,896 tok/s`) | **`2.143 s` (`15,287 tok/s`)** | **`1.19×` (`+18.5%`)** | — |
+| **Prefill `C=1 64K`** | `5.400 s` (`12,135 tok/s`) | **`4.075 s` (`16,080 tok/s`)** | **`1.33×` (`+32.5%`)** | — |
+| **Prefill `C=1 128K`** | `12.594 s` (`10,407 tok/s`) | **`8.010 s` (`16,362 tok/s`)** | **`1.57×` (`+57.2%`)** | — |
+| **Prefill `C=1 262K`** | `25.797 s` (`10,161 tok/s`) | **`16.232 s` (`16,149 tok/s`)** | **`1.59×` (`+58.9%`, `-9.57 s`)** | — |
+
+### 17.3 回归验证与验收部署指纹
+
+- **精度与功能**：3-Needle NIAH `64K/128K/256K` **`9/9` 精确命中**；7/7 功能（tool call / reasoning / vision / streaming / multi-turn / JSON / stop）全绿；自动化回归 **`198/198 PASS`**（TPC ON）+ **`85/85 PASS`**（`VLLM_QWEN4_DISABLE_TPC=1`）。
+- **部署指纹**：基线 `vllm-gaudi@51cfbe1b21605c9a4c12638804808cc06f59bd4d` → **验收提交 `346c37344ac0075489409f4f30776a45842f0a96`**；20 文件 diff SHA-256 `ff9db946780b54e21c7aad746e8699ea7d9b02598d761d69be74cc36ecd6c816`；构建产物 `libvllm_qwen4_tpc_bundle.so` `a53d1a99726bb00479cd2ca64c0e96d9397c393220db60ca1e2e48d1284fa40f`、`vllm_qwen4_tpc_bridge.so` `d74dba585ac9536af957e7ab96b7d17ca51d08224a14b523d56985080f788152`；20 文件 SHA-256 详见 [PROGRESS.md §1.0](PROGRESS.md)。

@@ -10,8 +10,9 @@
 
 | 文档 | 核心内容 | 状态 |
 |---|---|---|
-| [⭐ 当前状态、优化里程碑与调查交付记录](PROGRESS.md) | 线上 Card 1 `:8000` 部署状态、Phase 1–10 演进总表、**Phase 10 并发 Decode 崩塌 4 层根因调查 + P0–P2 全栈落地与 19 文件 SHA-256 指纹**、剩余方向与淘汰路径重测条件 | 已验收提交（`vllm-gaudi` `a0f755e1`，2026-12-13） |
-| [⭐ Phase 11 Prefill 算力审计与 500K 优化计划](PHASE11_PREFILL_PLAN.md) | Phase 10 Prefill 下滑 4 大代码根因复盘、单卡 HL-225 逐模块 Roofline MFU 审计（`9.3%–14.4%`）、保住 Decode 下的单卡 **Pre / W0–W3 分批优化计划与逐批实测记录** | 进行中（2026-12-13） |
+| [⭐ 当前状态、优化里程碑与调查交付记录](PROGRESS.md) | 线上 Card 1 `:8000` 部署状态、Phase 1–11 演进总表与验收指纹 | 已验收提交（`vllm-gaudi` `4fd3afc`） |
+| [🚀 Phase 12+ 对比 GaudiInfer 根因解剖与全面超越方案](PHASE12_DIRECT_SURPASS_PLAN.md) | 同机双卡实测 `vllm-gaudi` vs `GaudiInfer@9bc3e7f` 逐子阶段毫秒对账、6 大超越突破口及 **Stage 0 (Phase 12) → Stage 1–3 嵌入式 Direct 三引擎 (`5×EDMA \|\| 2×MME \|\| 24×TPC` + 48 MiB SRAM)** 完整路线（纯内置 MTP） | 方案已归档，待确认 QSA 模式开工（2026-12-15） |
+| [Phase 11 Prefill 算力审计与 500K 优化计划](PHASE11_PREFILL_PLAN.md) | Phase 10 Prefill 下滑 4 大代码根因复盘、单卡 HL-225 逐模块 Roofline MFU 审计（`9.3%–14.4%`）、保住 Decode 下的单卡 **Pre / W0–W3 分批优化计划与逐批实测记录** | 已完成验收（2026-12-13） |
 | [推理框架选型与 Qwen 支持调查](FRAMEWORK_EVALUATION.md) | `vLLM (vllm-gaudi)` vs `SGLang` 实证对比、Habana `1.24.2 / 1.24.3` 与 `vllm-gaudi v0.30.0 / v0.33.0` 版本边界、Qwen 全系列官方验证清单与代码级架构覆盖、过往 Gaudi2 经验复用映射 | 已完成（2026-12-05） |
 | [Qwen4-35B-A3B Gaudi2 适配计划](QWEN4_35B_A3B_ADAPTATION_PLAN.md) | `Qwen/Qwen4-35B-A3B` 精确参数/带宽 Roofline 建模、8 大源码陷阱审计与双轨落地路线 | Phase 1–8 全部完成（2026-12-06） |
 | [⭐ Gaudi2 vLLM / 混合 MoE 优化工程手册](OPTIMIZATION_PLAYBOOK.md) | **Phase 1–10 可复用适配与调优经验总集**：**21 枚 TPC-C 算子总表**（含 Kernel #21 `vocab_topk_bf16`、3-query 融合 QSA `s1`、4 路流水 `w13_silu`）与单文件代理构建、Dynamo 闭包共享 `PyCodeObject` 铁律、`replace(vllm_config)` 可变 `scheduler_config` 陷阱、按 Token 比例缩放 Decode 优先调度、排序鸽巢 3D FP8 MoE、原生 `fp8_sdpa`、双精度标量 FP8 分流、原生 1M 上下文、淘汰路径与全量环境变量速查 | 持续维护（2026-12-13） |

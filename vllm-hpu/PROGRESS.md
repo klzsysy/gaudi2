@@ -1,6 +1,6 @@
 # 当前状态、优化里程碑与后续方向（vLLM-Gaudi / Qwen4）
 
-更新于 2026-12-13（Asia/Shanghai）。本文件汇总 `vllm-gaudi` 在单卡 Intel Gaudi2 上的线上部署状态、历次关键优化里程碑与完整调查交付记录，以及后续高杠杆优化方向与实测淘汰路径重测条件。
+更新于 2026-12-15（Asia/Shanghai）。本文件汇总 `vllm-gaudi` 在单卡 Intel Gaudi2 上的线上部署状态、历次关键优化里程碑与完整调查交付记录，以及后续高杠杆优化方向与实测淘汰路径重测条件。
 
 ---
 
@@ -8,16 +8,51 @@
 
 | 项目 | 当前值 |
 |---|---|
-| 线上服务与目录 | `http://<VLLM_HOST>:8000`（单卡 HL-225 AIP 0 `module_id=7`，另一张 AIP 1 `module_id=6` 保持空闲）· `<SERVER_HOME>/vllm-hpu/vllm-gaudi` · 模型 `<SERVER_HOME>/models/Qwen4-35B-A3B-Gaudi2-FP8` |
-| **当前已验收部署（Phase 11）** | **状态：`accepted_committed`**（Phase 11 单卡 Prefill `≤500K` 全栈重构 W0–W3 + 23 核 TPC-C + Docker/README 更新，产品提交 **`4fd3afc7059e9a280d863df5c12d293280dda74d`**，基线 `vllm-gaudi@a0f755e138ea6080d290f7e743dfadbdd73e0556`，26 文件 diff SHA-256 `d6250d806d77b2055237a1f7e42a02c13d6f5173af1790aae1d8e49136136542`，Docker 镜像 `klzsysy/vllm-gaudi:gaudi2-1.24.2` / `:latest` ID `46a332eab077`，元数据已写入 `<SERVER_HOME>/vllm-hpu/.run/deployed-version.json`） |
-| 上一已验收产品提交 | **`a0f755e138ea6080d290f7e743dfadbdd73e0556`**（Phase 10 并发 Decode 专项优化，`accepted_committed`）· 更早：`b3a0e531`（Phase 9）→ `6c0cb09`（Docker 打包） |
-| 运行环境 | 单卡 Gaudi2 HL-225（`98,304 MiB` HBM2E）、Habana `1.24.2-52a555d`、Python 3.10、PyTorch `2.13.0a0+git2469d18`、eager `PT_HPU_LAZY_MODE=0`、`async_scheduling=True` + `HPUAsyncScheduler`、`max_model_len=1048576`、`max_num_seqs=12`、`max_num_batched_tokens=8320`、`PREFILL_CHUNK_CAP=8192`、`INTERVAL=48`、`MTP K=2`、无损 BF16 主 KV `1,058,833 tokens` (`1.01× 1M`) + `5.0 GiB` 虚拟映射 FP8 KV 影子缓存 |
-| 生产 TPC-C 算子库 | **23 核**（新增 Kernel #22 `vllm_qsa_tile_union_pack` + Kernel #23 `vllm_qsa_mask_unpack`，并升级 Kernel #20 v2 SWAR；`libvllm_qwen4_tpc_bundle.so` + `vllm_qwen4_tpc_bridge.so`，`tools/build_qwen4_tpc.py --check` PASS，完整兼容持久化 Recipe Cache） |
-| 自动化回归与健康 | 全量 HPU+CPU 单元测试 **`221 passed, 0 failed` (`50.62 s`)**；`VLLM_QWEN4_DISABLE_TPC=1` 无损回退 **`82 passed, 0 failed` (`25.27 s`)**；线上 7/7 功能 + `64K/135K/535K` NIAH 全绿；全量压测后日志 `ERROR=0` / `recompile_limit=0` / `var_to_val=0` / `GDN_COMPACT=0` / `OutOfMemory=0` / `synStatus=0` / `0` defrag 告警；运行卡 HBM `94,255 / 98,304 MiB`（零泄漏），空闲卡 `768 MiB`，Host RAM `6.9 / 94 GiB`（余 `84 GiB`），Recipe Cache `690 MiB` |
+| 线上服务与目录 | `http://<VLLM_HOST>:8000`（单卡 HL-225 AIP 1 `module_id=6`，另一张 AIP 0 `module_id=7` 保持空闲）· `<SERVER_HOME>/vllm-hpu/vllm-gaudi` · 模型 `<SERVER_HOME>/models/Qwen4-35B-A3B-Gaudi2-FP8` |
+| **当前已验收部署（Phase 12 Stage 0）** | **状态：`accepted_committed`**（Stage 0 全栈优化 S0.1–S0.5 + **27 核 TPC-C** + 2 TB/s 转置 MoE + 0-LUT 76 KiB VLM 原生 BF16 GDN + Tile-Max `128/768` QSA Prefill + 单图 `K=3` MTP，产品提交 **`346c37344ac0075489409f4f30776a45842f0a96`**，基线 `vllm-gaudi@51cfbe1b21605c9a4c12638804808cc06f59bd4d`，20 文件 diff SHA-256 `ff9db946780b54e21c7aad746e8699ea7d9b02598d761d69be74cc36ecd6c816`，已于 2026-12-15 通过人工验收并完成双仓提交，元数据已写入 `<SERVER_HOME>/vllm-hpu/.run/deployed-version.json`） |
+| 上一已验收产品提交 | **`51cfbe1b21605c9a4c12638804808cc06f59bd4d`** / **`4fd3afc`**（Phase 11 单卡 Prefill `≤500K` 全栈重构，`accepted_committed`）· 更早：`a0f755e1`（Phase 10）→ `b3a0e531`（Phase 9） |
+| 运行环境 | 单卡 Gaudi2 HL-225（`98,304 MiB` HBM2E）、Habana `1.24.2-52a555d`、Python 3.10、PyTorch `2.13.0a0+git2469d18`、eager `PT_HPU_LAZY_MODE=0`、`async_scheduling=True` + `HPUAsyncScheduler`、`max_model_len=1048576`、`max_num_seqs=12`、`max_num_batched_tokens=8320`、`PREFILL_CHUNK_CAP=8192`、`INTERVAL=48`、`MTP K=2`、`VLLM_QWEN4_MOE_TRANSPOSED=1`、`VLLM_QWEN4_QSA_PREFILL_MODE=tilemax (128/768)`、`VLLM_QWEN4_SUFFIX_DRAFT=0`、无损 BF16 主 KV `1,058,833 tokens` (`1.01× 1M`) + `5.0 GiB` 虚拟映射 FP8 KV 影子缓存 |
+| 生产 TPC-C 算子库 | **27 核**（新增 Kernel #24 `vllm_moe_plan256`、#25 `vllm_moe_fp8_w13_trans`、#26 `vllm_moe_fp8_w2_trans`、#27 `vllm_moe_sum_k`，并重写 `vllm_gdn_rec_norm` 为 0-LUT 76 KiB VLM 原生 BF16 状态；全部 27 核编译 **0 警告**；`tools/build_qwen4_tpc.py --check` PASS，完整兼容持久化 Recipe Cache） |
+| 自动化回归与健康 | Qwen4 全套 HPU+CPU 单元测试 **`198 passed, 0 failed` (`83.52 s`)**（含 113 项 TPC + 75 项 MoE/QSA/Suffix + 10 项并发调度）；`VLLM_QWEN4_DISABLE_TPC=1` 无损回退 **`85 passed, 0 failed` (`30.00 s`)**；3-Needle NIAH `64K/128K/256K` **`9/9`** + 7/7 功能全绿 |
 
 ---
 
-### 1.1 本轮已验收交付记录（Phase 11：单卡 Prefill `≤500K` 算力重构与 W0–W3 全栈优化，提交 `4fd3afc`）
+### 1.0 本轮已验收交付记录（Phase 12 Stage 0：27 核 TPC-C + 2 TB/s 转置 MoE + 0-LUT GDN + Tile-Max QSA Prefill，提交 `346c373`）
+
+- **状态**：`accepted_committed`（已于 2026-12-15 通过人工验收并完成 `vllm-gaudi` 与 `gaudi2` 双仓提交）
+- **专题设计、标定与实测日记**：详见 [PHASE12_DIRECT_SURPASS_PLAN.md](PHASE12_DIRECT_SURPASS_PLAN.md) 与 [BENCHMARKS.md §17](BENCHMARKS.md)
+- **验收与部署指纹**：
+  - 代码仓：`vllm-gaudi`（基线提交 `51cfbe1b21605c9a4c12638804808cc06f59bd4d`，**验收提交 `346c37344ac0075489409f4f30776a45842f0a96`**，20 文件）
+  - 暂存 diff SHA-256（20 个文件）：`ff9db946780b54e21c7aad746e8699ea7d9b02598d761d69be74cc36ecd6c816`
+  - 构建产物 SHA-256：`build/hpu/libvllm_qwen4_tpc_bundle.so` `a53d1a99726bb00479cd2ca64c0e96d9397c393220db60ca1e2e48d1284fa40f`；`build/hpu/vllm_qwen4_tpc_bridge.so` `d74dba585ac9536af957e7ab96b7d17ca51d08224a14b523d56985080f788152`
+- **关键实测结果（同机同 Prompt 对比 Phase 11 `51cfbe1`）**：
+  - **并发 Decode 全面跃升**：`BS=4 Greedy 451.0 → 490.5 (+8.8%)`、`BS=8 Greedy 564.7 → 636.6 (+12.7%)`、**`BS=12 Greedy 611.9 → 700.3 tok/s (+14.4%，首次突破 700 tok/s！)`**；Non-Greedy `BS=1 183.9 → 190.2 (+3.4%)`、`BS=8 545.3 → 607.1 (+11.3%，单用户 +16.4%)`、`BS=12 586.3 → 659.5 tok/s (+12.5%)`；TTFT `BS=1..12` 全线提速 **`1.26–1.30×`**；可选单图 `MTP=3` 代码复制达 **`309.4 tok/s`**（BS=1）/ **`659.9 tok/s`**（BS=4）。
+  - **长上下文 Prefill（默认 `tilemax q_tile=128, m_sel=768`）**：`32K 15,287 (+18.5%)`、`64K 16,080 (+32.5%)`、`128K 16,362 (+57.2%)`、**`262K 16,149 tok/s (+58.9%，25.80 → 16.23 s 省 -9.57 s)`**；`64K/128K/256K` 3-Needle NIAH **`9/9` 精确命中**，保留 `VLLM_QWEN4_QSA_PREFILL_MODE=exact` 一键无损回退。
+  - **已部署 20 文件 SHA-256**（本地暂存与 `<SERVER_HOME>/vllm-hpu/vllm-gaudi` **20/20 逐位一致**）：
+    - `Dockerfile.gaudi2`: `1647d57d3433bb1bd20ed0e7695dbb83f92ecddccf3da5707e1c3a62f49c99ee`
+    - `examples/serve_qwen4_35b_a3b_gaudi2.sh`: `b0178e98c143ccefd3fd6577be5879933e745f126904b412a939136765e73912`
+    - `examples/warmup_qwen4_server.py`: `6966d2d31ee78129e58935885dfeb5a7b258b0aef65cc06371d4096b7cbf6eaf`
+    - `tests/unit_tests/test_hpu_qwen4_moe.py`: `696fe4fbaf8c2261e205bb5e46080566a05488f0d3e2d5188d3dbc03cb0e9da7`
+    - `tests/unit_tests/test_hpu_qwen4_tpc.py`: `accf88f06188d7def9051641281e959b20b884d8f7b4ae91bd57b1073c1d99de`
+    - `tools/build_qwen4_tpc.py`: `190c1a54f1ba20c1ae8d204c8757d533c3bc4a0c9df20162924a4b21b46cba01`
+    - `vllm_gaudi/envs.py`: `7305ac7aa102eec4feea68154e40de1dd971b118a550615ad2e23b4932376e27`
+    - `vllm_gaudi/models/qwen4_moe.py`: `4c55d00e49d1099b1f3876663191867b58b9b82bc04dd3c990f78d039bb0092e`
+    - `vllm_gaudi/ops/hpu_moe_combine.py`: `4c9d93d066171b11383be18a6d21e0cc4890b3a11071a03a2d3f983e9731642c`
+    - `vllm_gaudi/ops/hpu_qwen4_tpc/__init__.py`: `6f8f64ac13d4211d27992efcf7e4d43c9d686825763d9a0eb671957c54fa4bce`
+    - `vllm_gaudi/ops/hpu_qwen4_tpc/bridge.cpp`: `dbf15ae56d77e48f77bb487fdde4248759dae5a9e1f11fd60ced321eac8859a6`
+    - `vllm_gaudi/ops/hpu_qwen4_tpc/glue.cpp`: `f900f92ba0f4327b70f3ae437290d161b9618c2f76975ed5dd602dc0881a45d7`
+    - `vllm_gaudi/ops/hpu_qwen4_tpc/params.h`: `7350311038401910dba5c4bc9aebb645bda3f8682c664b332bfceb2cb91178`
+    - `vllm_gaudi/ops/hpu_qwen4_tpc/vllm_gdn_rec_norm.c`: `67a8fb883e780fcde216ff7020f8c6c2f2c59943d73c294b332bfceb2cb91178`
+    - `vllm_gaudi/ops/hpu_qwen4_tpc/vllm_moe_fp8_w13_trans.c`: `7cf0f8c27a5c3507f6d0e3c155fa769637714d2df4e21bc0c18bf11a4352c061`
+    - `vllm_gaudi/ops/hpu_qwen4_tpc/vllm_moe_fp8_w2_trans.c`: `779e1b304b6edf6ac1541aa6ef689ca6aaa27bda35bc854e391d4c29b98c7684`
+    - `vllm_gaudi/ops/hpu_qwen4_tpc/vllm_moe_plan256.c`: `634c5dc88cc9aa5dd1379b382882e678ff50e32ffa6e1ce3c2a9f9ae5f2ac7d7`
+    - `vllm_gaudi/ops/hpu_qwen4_tpc/vllm_moe_sum_k.c`: `4e92c669f6639844a9fe39fd5ae4a7bc4cef72042bb8386b7eeb8cdda32663f8`
+    - `vllm_gaudi/v1/spec_decode/suffix_drafter.py`: `c74b024ead43598306686287d02d7ea345198868d811d33f60f1e916ef074f20`
+    - `vllm_gaudi/v1/worker/hpu_model_runner.py`: `229cf5ece5019827442987038e3552307c7f8fab4863cfa1b8130b627b91060e`
+
+---
+
+### 1.1 上一轮已验收交付记录（Phase 11：单卡 Prefill `≤500K` 算力重构与 W0–W3 全栈优化，提交 `4fd3afc`）
 
 - **状态**：`accepted_committed`（已于 2026-12-13 通过人工验收，更新 README & 构建最新 Docker 镜像 `46a332eab077` 并在 `vllm-gaudi` 与 `gaudi2` 双仓完成提交）
 - **专题分析与分批日记**：完整 Roofline 拆解、假设证伪与 Pre → W0 → W1 → W2 → W3 → 验收 实测见 [PHASE11_PREFILL_PLAN.md](PHASE11_PREFILL_PLAN.md) 与 [BENCHMARKS.md §16](BENCHMARKS.md)
