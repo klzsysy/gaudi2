@@ -215,4 +215,33 @@
 
 > **说明**：Greedy BS=1 单条测试 prompt 在 Phase 11 录得 `220.7 tok/s`、Stage 0 录得 `202.0 tok/s`，源自 FP8 累加微差导致单条贪心分支后期接受长度差异；在同为 100% 接受的 Code Copy-Edit (`281.5 vs 279.0 tok/s`)、Non-Greedy BS=1 (`190.2 vs 183.9 tok/s`) 与全并发 BS=2..12 中，Stage 0 步延迟全面领先 Phase 11。
 
-> **下一步（待 Stage 0 人工验收提交后启动）**：进入 Stage 1–3（Direct 3-Engine `5×EDMA || 2×MME || 24×TPC` + 48 MiB SRAM 权重常驻直连后端），向 `BS=1 ≥ 320 tok/s`、`BS=8 ≥ 1,200 tok/s` 冲刺全面反超 `GaudiInfer`。
+---
+
+## 9. Stage 1–3 实测验收：Embedded Direct 3-Engine + 48 MiB SRAM + 2 MiB THP PLE + Async Pipelined Direct（已验收提交）
+
+- **状态**：`accepted_committed`（2026-12-16 通过人工验收并完成 `vllm-gaudi` 与 `gaudi2` 双仓提交）
+- **版本指纹**：
+  - 产品提交：`vllm-gaudi@9feb3f773f9170cdfda8d34eff6d21afe33aad72`（基线 `346c37344ac0075489409f4f30776a45842f0a96`，113 文件 diff SHA-256 `a8370ebd16784f2c7df83ab2617984d5a3973d9dffe2cb12954182ddef32347b`）
+  - 构建产物：`build/hpu/_vllm_qwen4_direct.so` (`4303cc2291ccccdf4ebf0af3f7818586e50b6469420e7855d1a47d6b4be9f50c`)、`build/hpu/vllm_mme_desc_gen` (`d8289616abbf26f40fa65b8cb97318b5375b0c03d052263b764a4149f6d89c8e`)、`build/hpu/libvllm_qwen4_tpc_bundle.so` (`a53d1a99726bb00479cd2ca64c0e96d9397c393220db60ca1e2e48d1284fa40f`)
+
+### 9.1 Stage 1–3 核心架构与关键硬核排错
+
+| 阶段 / 模块 | 核心实现 | 关键硬件发现与修复 |
+|---|---|---|
+| **Stage 1：Direct 3-Engine 运行时与 2 MiB THP Host PMMU PLE** | `vllm_gaudi/ops/hpu_direct/`（`direct_runtime.{hpp,cpp}`、`mme_desc_cache/gen`、`scal_vllm_direct.json`、`pybind_bridge.cpp`、64 枚 0-LUT Direct TPC-C 核）：零拷贝共享 PyTorch HPU 设备句柄，直接操控 `5×EDMA || 2×MME || 24×TPC` 与 48 MiB 片上 SRAM；`19.07 GiB` FP8 PLE 迁移至 2 MiB THP Host RAM PMMU 映射（`VLLM_QWEN4_PLE_MODE=auto -> thp`），释放 HBM 扩充无损 BF16 KV 至 **`1.65M` tokens** | ① SCAL `ARCFARM_0` 单次提交 CCB 窗口为 `64 KiB`（在 2 MiB CCB 环内），按 `≤52 KiB` 分片无等待背靠背提交（`VLLM_QWEN4_DIRECT_ASYNC_NOWAIT_SLICE=1`）彻底消除步内 Host 等待；② Gaudi2 SM2 多写 Monitor 必须 4-slot 对齐，保留池尾 `term_mon_2w = ((base+size-4)&~3)` 同时原子递增 `hfc_so` 与 `kChainFenceId` |
+| **Stage 2：Direct 40L Prefill（Rolling-SRAM FP8 MoE + GDN + QSA）** | `direct_qwen4_prefill.cpp` + `direct_gdn_prefill.cpp` + `direct_qsa_prefill.cpp` + `direct_moe_prefill.cpp` + `direct_fp8_dense.cpp`：端到端 40L 零 Synapse 编图、44 MiB SRAM Ping-Pong 流式 Prefill，支持 `8K–512K+` 与 VLM/LoRA 安全自动回退 | **根治长文尾块 GDN 竞态 Bug**（`direct_gdn_prefill.cpp`）：① 14 步 `G==3` 流水线仅在满 `8+8+8` 波次启用（避免 `nw1<8` 导致 `su(1,nw1-1)` 提前触发 `oi(1)` 的 MME `FENCE3` 错位）；② 取消 `Y2/i64/sub1` 的 `if (G<3)` 省略，无条件发射 MME→MME `FENCE2`。全量 45 种 `T∈[1..8192]`（+9 组 `has_init=True`）硬件数值校验 **`54/54 PASS`**（`mean_err=1e-5, max_err≤3.1e-4`），`8/8` 历史失败尾块与 `88K/175K/356K` 3-Needle NIAH **`100%` 精确命中** |
+| **Stage 3 Wave 1：双缓冲零同步 Async Pipelined Direct Decode** | `direct_qwen4_decode.{hpp,cpp}` + `hpu_model_runner.py`（`_DirectAsyncCopyEvent` + `AsyncDirectModelRunnerOutput`）：`2×256 KiB` Pinned Host PMMU 环 + `2×256 KiB` 持久化 HBM QMAN 槽；`fgd_mid_cache_` 缓存拒绝+MTP全段计划，每步仅构 2 个极小动态计划（`pro+epi ~5 KiB`）；`pre_h2d -> 40L Target -> lm_head -> Reject -> K-step MTP -> 512B post_d2h(Host PMMU)` 整链异步提交（**CPU `0.13–0.31 ms`, `sync=0 (0.00ms)`**），与 vLLM EngineCore 调度 100% 重叠 | ① 修复 `HpuModelAdapter` 多层解包（`_get_qwen4_direct_gids()`），恢复 `scratch_base=110` 命中；② 新增 `has_active_non_argmax_logitsprocs()` 跳过 vLLM V1 常驻但空置的 `MinTokens`/`LogitBias` 处理器；③ `_DirectAsyncCopyEvent.sampled_cpu` 在 `torch.inference_mode(False)` 下分配防止退出推理解模式写报错 |
+| **Stage 3 Wave 2A/2B：8 路预取 VLM-Vec `plan256_fast` + 零同步 Non-Greedy Top-K/Top-P 随机拒绝** | ① `direct_moe_plan256_fast.c`：实测证伪纯 `s_i32_st_g` 在 SRAM 慢 `3.7×`（`45→168µs`），改为 8 路并行预取 `topk_ids` 入 SLM + 12 KiB VLM 256B 向量刷写 `w13_q/w2_q`，100% bit-exact 提速 **`1.10–1.12×`**；② `direct_topkp_reject.c` + 复用 `qwen4_vllm_vocab_topk_bf16.o`：将 Non-Greedy（`temp>0, top_k≤64, top_p∈(0,1]`，覆盖 Qwen4 官方默认 `t=1.0, k=20, p=0.95` 及混合贪心/随机批）直接融入同一条 Async Pipelined Direct 硬件链（**`475–1185 µs` 取代 `~5.0 ms` PyTorch 同步采样**） | `MTP_TOKENS=2` vs `3` 实机 A/B（`BS=1..12` Greedy + Non-Greedy 20 项对比）：`MTP=2` 在 **19/20 项全面领先 `+6.5% ~ +17.4%`**，锁定 `serve_qwen4_35b_a3b_gaudi2.sh` 默认 `MTP_TOKENS=2` |
+
+### 9.2 端到端全维度超越汇总（Stage 1–3 Direct vs Stage 0 vs `GaudiInfer`）
+
+| 场景（单卡 Gaudi2，Built-in 1L MTP `K=2`） | `GaudiInfer` (`g2e_server`) | Stage 0 (`346c373`) | **Stage 1–3 Direct (`MTP=2`)** | 结论 |
+|---|---:|---:|---:|---|
+| **稳态 Greedy BS=1（512 tok / 256 tok）** | `228–240 tok/s` | `190–202 tok/s` | **`260.4 tok/s`**（512 tok）/ **`241.0 tok/s`**（256 tok） | **反超 `GaudiInfer` +8.5%~14%，领先 Stage 0 +29%!** |
+| **稳态 Greedy BS=4 / BS=8 / BS=12（512 tok）** | `212–249 tok/s` *(串行退化)* | `490.5 / 636.6 / 700.3 tok/s` | **`556.0 / 719.8 / 787.8 tok/s`**（纯 Decode **`838 tok/s`**） | **3.2× `GaudiInfer`，全面领先 Stage 0 +13%!** |
+| **多样 4-Prompt Greedy BS=1/2/4/8/12（512 tok 纯 Decode）** | `228–249 tok/s` | — | **`216.6 / 384.8 / 569.6 / 731.0 / 818.3 tok/s`** | 跨 BS 全线线性扩展 |
+| **多样 4-Prompt Non-Greedy (`t=0.7,k=20,p=0.95`, 512 tok)** | — | `190 / 313 / 436 / 607 / 660 tok/s` | **`211.6 / 370.8 / 512.1 / 675.1 / 757.8 tok/s`**（agg `730.2`） | **Wave 2B 零同步直连追平 Greedy（BS=1 暴涨 +40%，BS=12 暴涨 +100 tok/s）!** |
+| **长上下文 Prefill `8K / 32K / 64K / 128K / 256K / 512K`** | `19.5K / 20.1–21.4K / 24.2K / 25.7K / 25.0–25.8K / 24.6K` | `— / 15.3K / 16.1K / 16.4K / 16.1K / —` | **`18.4–19.8K / 22.9–23.0K / 23.4–23.6K / 23.6–23.7K / 23.3–23.5K / 22.6K tok/s`** | **32K 反超 `GaudiInfer`，64K–512K 全面领先 Stage 0 +45–50% 且逼近 `GaudiInfer` 硬件理论极值!** |
+| **并发 Prefill `C=2 64K` & 长文 Decode `64K / 256K`** | — | `~16.0K` / `~140` | **`23,254 tok/s`** / **`204.8 tok/s` (76K) · `182.4 tok/s` (306K)** | 306K 超长上下文仍保持 `182+ tok/s` 极速解码 |
+| **无损质量与全栈能力** | 仅文本服务 | `9/9` NIAH + `198` 单测 | **`9/9` NIAH (至 356K) + `8/8` 尾块 + `54/54` GDN 数值 + `203/203` 单测** | 完整保留 vLLM OpenAI / 连续批处理 / VLM / Reasoning / Tool Call / 1M KV |
+

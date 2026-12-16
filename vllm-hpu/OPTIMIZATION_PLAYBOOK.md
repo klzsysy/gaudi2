@@ -296,3 +296,14 @@
 | `VLLM_QWEN4_DISABLE_QSA_{REGIME1,DEDUP}` | `0` | 分别禁用 `≤16K` Regime-1 与 `16K–1M` Tile-Union 稀疏 GQA |
 | `VLLM_QWEN4_DISABLE_FAST_MTP_PREFILL` | `0` | 设 `1` 关闭 MTP `L40` 非终 chunk 跳过快路径 |
 | `VLLM_QWEN4_DISABLE_FUSED_DECODE_PREP` | `0` | 设 `1` 关闭单 DMA + 单图异步 Decode Prep |
+| `VLLM_QWEN4_DIRECT_ENGINE` | `1` *(Ph12 S1–3 新增)* | 启用 Embedded Direct 3-Engine（`5×EDMA \|\| 2×MME \|\| 24×TPC` + 48 MiB SRAM）Decode 与 2 MiB THP Host PMMU PLE；设 `0` 一键回退 Stage 0 |
+| `VLLM_QWEN4_DIRECT_PREFILL` | `1` *(Ph12 S2 新增)* | 启用 Direct 3-Engine 40L Rolling-SRAM Prefill（`8K–512K+` 达 `22.6–23.7K tok/s`）；设 `0` 回退 Stage 0 Prefill |
+| `VLLM_QWEN4_PLE_MODE` | `auto` *(Ph12 S1 升级)* | `auto`：Direct 启用时自动选 `thp`（`19.07 GiB` 2 MiB THP Host RAM PMMU，0 HBM 占用，KV 扩至 `1.65M` tokens），否则回退 `hbm`；可显式设 `thp`/`hbm`/`cpu` |
+| `VLLM_QWEN4_DIRECT_ASYNC_PIPE` | `1` *(Ph12 S3 W1 新增)* | 启用双缓冲 Host PMMU 异步流水线 Direct Decode（`0.13–0.31 ms` CPU 提交，`sync=0`）；设 `0` 退回同步 Direct |
+| `VLLM_QWEN4_DIRECT_ASYNC_NOWAIT_SLICE` | `1` *(Ph12 S3 W1 新增)* | 在 2 MiB CCB 环内按 `≤52 KiB` 无等待背靠背提交 SCAL `ARCFARM_0` 分片；设 `0` 退回每片等待 |
+| `VLLM_QWEN4_DIRECT_FUSED_GREEDY` | `1` *(Ph12 S3 W1 新增)* | 启用 Target+lm_head+Reject+K-step MTP 单链零 PyTorch 融合解码；设 `0` 回退分段 Direct |
+| `VLLM_QWEN4_DIRECT_FUSED_NONGREEDY` | `1` *(Ph12 S3 W2B 新增)* | 将 Non-Greedy（`temp>0, top_k≤64, top_p∈(0,1]` 与混合批）纳入同一条零同步异步 Direct 链（`direct_topkp_reject.o`）；设 `0` 回退 PyTorch Top-K 采样器 |
+| `VLLM_QWEN4_DIRECT_FAST_PLAN256` | `1` *(Ph12 S3 W2A 新增)* | 启用 8 路预取 + 12 KiB VLM 向量刷写 `direct_moe_plan256_fast.o`（`1.10–1.12×`）；设 `0` 回退 Stage 0 `plan256` |
+| `VLLM_QWEN4_DIRECT_MOE_DIRECT_TK` | `24` *(Ph12 S3 W2A 新增)* | 解码 MoE 跳过 planner 直通阈值（`M*K <= threshold`）；默认 `24`（`BS=1 V=3` 直通） |
+| `VLLM_QWEN4_DIRECT_PROFILE` | `0` *(Ph12 S3 新增)* | 设 `1` 打印 `[DIRECT_PROF]` 步级提交/等待/缓存命中诊断日志 |
+
