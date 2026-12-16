@@ -1118,6 +1118,6 @@
 - **自动化单测与验收部署指纹**（详见 [PROGRESS.md §1.0](PROGRESS.md) 及 `<SERVER_HOME>/vllm-hpu/.run/deployed-version.json`）：
   - `vllm-gaudi`（基线 `9feb3f773f9170cdfda8d34eff6d21afe33aad72` → **验收提交 `741d064fe9f180e6504d219d661c8047a772f2e9`**，9 文件 diff SHA-256 `c8d950c196ad32044cd4997ead71c078cf10d62315c34835cafeec1aaed6d4e5`）：**`214 passed, 0 failed` (`85.75 s`)**，产物 `_vllm_qwen4_direct.so` SHA-256 `d6cf0972d669139701627a5be6f160aba2fe31b3f28eb6826ac489bd75a4c831`。
   - `local-llm-server`（基线 `e55ad05f652d8d5aa68f1155825cd58402b00896` → **验收提交 `8cadef7aceab016841fed1bd06c5097d47a2a72a`**，3 文件 diff SHA-256 `5b33f5d120e4b0ec0766d9cfa4d7d5cbd0c670abf5db9f7e8abd5dd346215aae`）：**`27 passed, 0 failed`**，`llm-api-benchmark.html` 已重新构建。
-  - **Docker 镜像**（`vllm-gaudi@036a72f` + `Makefile` 一键打包）：`docker.io/klzsysy/vllm-gaudi:gaudi2-1.24.2`（同步 `:latest`，`linux/amd64`，ID `9f579b03d639`，`6.77 GB`，digest `sha256:f2235314ef3308fd0cf32c2e8bb19a679a1a77fded5e335dedcccb26324d646a`，内置 Direct 3-Engine 64 核 + 27 核 Stage 0 TPC-C，实机容器 HPU 冒烟验证 PASS）。
+  - **Docker 镜像**（`vllm-gaudi@2142258` + `Makefile` 分阶段发布）：`docker.io/klzsysy/vllm-gaudi`（`:gaudi2-1.24.2` / `:gaudi2-1.24.2-qwen4` / `:latest` 均已推送至内部暂存仓与 Docker Hub，`linux/amd64`，ID `9f579b03d639`，`6.77 GB`，digest `sha256:f2235314ef3308fd0cf32c2e8bb19a679a1a77fded5e335dedcccb26324d646a`，内置 Direct 3-Engine 64 核 + 27 核 Stage 0 TPC-C，已于实机 `:8000` 容器化上线并通过预热 `47.2 s` 与功能验证 PASS）。
 
 
