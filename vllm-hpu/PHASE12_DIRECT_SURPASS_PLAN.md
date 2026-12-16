@@ -245,3 +245,19 @@
 | **并发 Prefill `C=2 64K` & 长文 Decode `64K / 256K`** | — | `~16.0K` / `~140` | **`23,254 tok/s`** / **`204.8 tok/s` (76K) · `182.4 tok/s` (306K)** | 306K 超长上下文仍保持 `182+ tok/s` 极速解码 |
 | **无损质量与全栈能力** | 仅文本服务 | `9/9` NIAH + `198` 单测 | **`9/9` NIAH (至 356K) + `8/8` 尾块 + `54/54` GDN 数值 + `203/203` 单测** | 完整保留 vLLM OpenAI / 连续批处理 / VLM / Reasoning / Tool Call / 1M KV |
 
+---
+
+## 10. Post-Direct 并发调度、1M 影子池与全量预热收口（2026-12-16，已验收提交）
+
+- **状态**：`accepted_committed`（针对 `llm-api-benchmark` 实测并发 Prefill/Decode 与冷编译刺穿完成闭环修复并通过人工验收）
+- **版本指纹**：
+  - `vllm-gaudi` 提交：`741d064fe9f180e6504d219d661c8047a772f2e9`（基线 `9feb3f773f9170cdfda8d34eff6d21afe33aad72`，9 文件 diff SHA-256 `c8d950c196ad32044cd4997ead71c078cf10d62315c34835cafeec1aaed6d4e5`）
+  - `local-llm-server` 提交：`8cadef7aceab016841fed1bd06c5097d47a2a72a`（基线 `e55ad05f652d8d5aa68f1155825cd58402b00896`，3 文件）
+  - 构建产物：`build/hpu/_vllm_qwen4_direct.so` (`d6cf0972d669139701627a5be6f160aba2fe31b3f28eb6826ac489bd75a4c831`)
+- **4 项落地修补与口径修正**：
+  1. **Benchmark Qwen4 思考开关修复**：`local-llm-server/llm-api-benchmark/src/js/prompt.mjs` 扩展自动关思考正则 `qwen.?3 → qwen.?[34]`（`27/27` 单测 PASS，重建 `llm-api-benchmark.html`），消除 `Qwen4-35B-A3B` 误开 `<think>` 导致的 MTP 接受率与输出分布偏移。
+  2. **并发调度间隔重标定（`INTERVAL: 48 → 4`）**：`serve_qwen4_35b_a3b_gaudi2.sh` 与 `docker-compose.yml` 默认 `VLLM_HPU_PREFILL_SCHEDULE_INTERVAL` 由面向 Synapse 时代的 `48` 下调为 Direct 3-Engine Pareto 最优值 **`4`**（Card 0 四档 `48/12/8/4` 实测胜出），`C=2 32K–524K` 观测 Prefill 跃升至 `21.1–22.2K tok/s`，TTFT2 缩短 `36%–66%`，单 chunk `maxGap` 保持 `377–422 ms`。
+  3. **FP8 KV 影子池扩容 `4096 → 8192`（`1M` / `10 GiB`）+ Decode-only 实时回收**：`hpu_worker.py` / `qwen4_moe.py` / `hpu_model_runner.py` 扩容影子池并按 HBM 预算自动夹紧（保留 **`1,417,857` 无损 BF16 主 KV = `1.35× 1M`**，原 §9.1 `1.65M` 为 `5 GiB` 影子池配置下容量），且关闭 Prefix Caching 时在请求进入 Decode-only 后即时释放影子块，彻底消除 `C=2 524K` 回退慢 Synapse Prefill（`TTFT2 73.11 → 43.75 s`, `-29.4 s`，观测 Decode `86.7 → 108.3 tok/s`）。
+  4. **全量 MME 描述符与线上 7 档 Prompt 桶预热**：`direct_qsa_prefill.cpp` 补齐 `nt=1..16`（消除 `C=2 64K` `mme_M7680` `+6.5 s` 冷 fork），`direct_qwen4_decode.cpp` 补齐全部 Decode/QSA 桶，线上 `qwen4.sh restart --warmup` 预热 48.0 s 后压测 **`not warmed-up = 0` / `ERROR = 0` / `Synapse fallback = 0`**，单测扩充至 **`214/214 PASS`**。详表见 [BENCHMARKS.md §19](BENCHMARKS.md)。
+
+

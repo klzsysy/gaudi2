@@ -9,15 +9,53 @@
 | 项目 | 当前值 |
 |---|---|
 | 线上服务与目录 | `http://<VLLM_HOST>:8000`（单卡 HL-225 AIP 1 `module_id=6`，另一张 AIP 0 `module_id=7` 保持空闲）· `<SERVER_HOME>/vllm-hpu/vllm-gaudi` · 模型 `<SERVER_HOME>/models/Qwen4-35B-A3B-Gaudi2-FP8` |
-| **当前已验收部署（Phase 12 Stages 1–3）** | **状态：`accepted_committed`**（Embedded Direct 3-Engine `5×EDMA \|\| 2×MME \|\| 24×TPC` + 48 MiB SRAM + 2 MiB THP Host PMMU PLE + 双缓冲异步流水线 Greedy & Non-Greedy Top-K/Top-P Direct Decode + 40L Streaming Direct Prefill + `MTP_TOKENS=2`；产品提交 **`9feb3f773f9170cdfda8d34eff6d21afe33aad72`**，基线 `vllm-gaudi@346c37344ac0075489409f4f30776a45842f0a96`，113 文件 diff SHA-256 `a8370ebd16784f2c7df83ab2617984d5a3973d9dffe2cb12954182ddef32347b`，113/113 逐位哈希一致部署至 `<SERVER_HOME>/vllm-hpu/vllm-gaudi`，已于 2026-12-16 通过人工验收并完成双仓提交，元数据已写入 `<SERVER_HOME>/vllm-hpu/.run/deployed-version.json`） |
-| 上一已验收产品提交 | **`346c37344ac0075489409f4f30776a45842f0a96`**（Phase 12 Stage 0，`accepted_committed`）· 更早：`51cfbe1b` / `4fd3afc`（Phase 11）→ `a0f755e1`（Phase 10）→ `b3a0e531`（Phase 9） |
-| 运行环境 | 单卡 Gaudi2 HL-225（`98,304 MiB` HBM2E）、Habana `1.24.2-52a555d`、Python 3.10、PyTorch `2.13.0a0+git2469d18`、eager `PT_HPU_LAZY_MODE=0`、`async_scheduling=True` + `HPUAsyncScheduler`、`max_model_len=1048576`、`max_num_seqs=12`、`max_num_batched_tokens=8320`、`PREFILL_CHUNK_CAP=8192`、`INTERVAL=48`、`MTP K=2`、`VLLM_QWEN4_DIRECT_ENGINE=1`、`VLLM_QWEN4_DIRECT_PREFILL=1`、`VLLM_QWEN4_PLE_MODE=auto (thp)`、`VLLM_QWEN4_DIRECT_ASYNC_PIPE=1`、`VLLM_QWEN4_DIRECT_FUSED_NONGREEDY=1`、`VLLM_QWEN4_DIRECT_FAST_PLAN256=1`、无损 BF16 主 KV `1.65M tokens` + `5.0 GiB` 虚拟映射 FP8 KV 影子缓存 |
-| 生产算子与直连运行时 | **64 枚 0-LUT Direct TPC-C 核** + `_vllm_qwen4_direct.so` + `vllm_mme_desc_gen` + **27 枚 Stage 0 回退 TPC-C 核**（`tools/build_qwen4_tpc.py --check` PASS，一键 `VLLM_QWEN4_DIRECT_ENGINE=0` 无损回退 Stage 0） |
-| 自动化回归与健康 | Qwen4 全套 HPU+CPU 单元测试 **`203 passed, 0 failed` (`79.03 s`)**；Direct GDN 数值校验 **`54/54 PASS`**；3-Needle NIAH（88K/175K/356K + `8/8` 历史尾块）**`100%` 精确命中** |
+| **当前已验收部署（Phase 12 Post-Direct：并发调度 + 1M 影子池 + 全量预热）** | **状态：`accepted_committed`**（针对 `llm-api-benchmark` 实测并发 Prefill/Decode 偏低与冷编译刺穿的 4 项闭环修复：① `local-llm-server/llm-api-benchmark` 修复 `Qwen4` 思考自动关闭正则；② `VLLM_HPU_PREFILL_SCHEDULE_INTERVAL` 经 Card 0 Pareto 标定由 `48 → 4`；③ Qwen4 FP8 KV 影子池默认由 `4096 → 8192` 块（`1M` / `10 GiB` 自动 HBM 护栏）+ 无前缀缓存时 Decode-only 及时释放影子块，彻底根除 `C=2 524K` Synapse 回退；④ Direct Prefill/Decode MME 描述符全形状预热 + `:8000` 全 7 档 Prompt 桶预热，同步更新 `README.md` 与 `docker-compose.yml`。产品提交 **`vllm-gaudi@741d064fe9f180e6504d219d661c8047a772f2e9`**（基线 `9feb3f773f9170cdfda8d34eff6d21afe33aad72`，9 文件 diff SHA-256 `c8d950c196ad32044cd4997ead71c078cf10d62315c34835cafeec1aaed6d4e5`，9/9 逐位哈希一致部署至 `<SERVER_HOME>/vllm-hpu/vllm-gaudi`）与 **`local-llm-server@8cadef7aceab016841fed1bd06c5097d47a2a72a`**，已于 2026-12-16 通过人工验收并完成三仓提交推送，元信息写入 `<SERVER_HOME>/vllm-hpu/.run/deployed-version.json`） |
+| 上一已验收产品提交 | **`9feb3f773f9170cdfda8d34eff6d21afe33aad72`**（Phase 12 Stages 1–3，`accepted_committed`）· 更早：`346c3734`（Phase 12 Stage 0）→ `51cfbe1b` / `4fd3afc`（Phase 11）→ `a0f755e1`（Phase 10）→ `b3a0e531`（Phase 9） |
+| 运行环境 | 单卡 Gaudi2 HL-225（`98,304 MiB` HBM2E）、Habana `1.24.2-52a555d`、Python 3.10、PyTorch `2.13.0a0+git2469d18`、eager `PT_HPU_LAZY_MODE=0`、`async_scheduling=True` + `HPUAsyncScheduler`、`max_model_len=1048576`、`max_num_seqs=12`、`max_num_batched_tokens=8320`、`PREFILL_CHUNK_CAP=8192`、`INTERVAL=4`、`MTP K=2`、`VLLM_QWEN4_DIRECT_ENGINE=1`、`VLLM_QWEN4_DIRECT_PREFILL=1`、`VLLM_QWEN4_PLE_MODE=auto (thp)`、`VLLM_QWEN4_DIRECT_ASYNC_PIPE=1`、`VLLM_QWEN4_DIRECT_FUSED_NONGREEDY=1`、`VLLM_QWEN4_DIRECT_FAST_PLAN256=1`、无损 BF16 主 KV `1,417,857 tokens`（`1.35× 1M`）+ `10.0 GiB`（`8192` 块 / `1M`）虚拟映射 FP8 KV 影子缓存（Decode-only 实时回收） |
+| 生产算子与直连运行时 | **64 枚 0-LUT Direct TPC-C 核** + `_vllm_qwen4_direct.so`（全 MME 形状预热，冷启动复用缓存 `260.9 ms`）+ `vllm_mme_desc_gen` + **27 枚 Stage 0 回退 TPC-C 核**（`tools/build_qwen4_tpc.py --check` PASS，一键 `VLLM_QWEN4_DIRECT_ENGINE=0` 无损回退 Stage 0） |
+| 自动化回归与健康 | Qwen4 全套 HPU+CPU 单元测试 **`214 passed, 0 failed` (`85.75 s`)**；`llm-api-benchmark` 单元测试 **`27 passed, 0 failed`**；线上 `:8000` 暖态验证 **`not warmed-up=0` / `ERROR=0` / `Synapse fallback=0`**；Thinking OFF/ON、Tool Call、Vision、`/v1/responses` 全绿 |
 
 ---
 
-### 1.0 本轮已验收交付记录（Phase 12 Stages 1–3：Direct 3-Engine + 48 MiB SRAM + 2 MiB THP PLE + Async Pipelined Greedy & Non-Greedy，提交 `9feb3f7`）
+### 1.0 本轮已验收交付记录（Phase 12 Post-Direct：并发调度 `INTERVAL=4` + `1M` 影子池/回收 + 全量 MME 预热 + Benchmark Qwen4 思考修复，提交 `741d064`）
+
+- **状态**：`accepted_committed`（已于 2026-12-16 通过人工验收并完成 `vllm-gaudi`、`local-llm-server`、`gaudi2` 三仓提交与推送）
+- **详细标定与实测对比**：见 [BENCHMARKS.md §19](BENCHMARKS.md) 与 [PHASE12_DIRECT_SURPASS_PLAN.md §10](PHASE12_DIRECT_SURPASS_PLAN.md)
+- **问题根因与 4 项修复**：
+  1. **Benchmark 工具误开思考**（`local-llm-server/llm-api-benchmark`）：`prompt.mjs` 自动关闭思考正则仅匹配 `qwen.?3` 未匹配 `qwen.?4`，导致 `Qwen4-35B-A3B` 全量开启 `<think>`（拉低 `acc`、增大波动）；已扩展正则至 `qwen.?[34]`、补充单测（`27/27 PASS`）并重新构建 `llm-api-benchmark.html`。
+  2. **并发 Prefill/Decode 调度间隔滞后**（`examples/serve_qwen4_35b_a3b_gaudi2.sh`）：Phase 11 为旧 Synapse Prefill（`~750 ms/chunk`）标定的 `VLLM_HPU_PREFILL_SCHEDULE_INTERVAL=48` 在 Direct 3-Engine（`~350 ms/chunk`）下导致第 2 并发请求每 chunk 被迫干等 48 步 Decode，在 `llm-api-benchmark` 的 `[ttft, e2e]` 并集统计口径下把 `C=2` 观测 Prefill 拖死至 `13K` 并拉低并发观测 Decode；经 Card 0 四档 Pareto 扫描（`48 / 12 / 8 / 4`），默认切换为 **`4`**（`maxGap` 保持 `377–422 ms` 单 chunk，全档位 `C=2 32K–524K` 与 `C=4 64K` 观测 Prefill/Decode 与 TTFT2 全面最优）。
+  3. **FP8 KV 影子池容量不足触发 `C=2 524K` Synapse 回退**（`hpu_worker.py`、`qwen4_moe.py`、`hpu_model_runner.py`）：旧默认 `4096` 块（`512K` / `5 GiB`）在双并发 `524K` 时不足以覆盖活跃 Prefill，导致第 2 路退回慢 Synapse Prefill；默认扩容至 **`8192` 块（`1M` / `10 GiB`）** 并按 HBM 预算自动护栏（保证无损 BF16 主 KV `≥ 1.02× max_model_len`，HBM 紧张场景自动回退 `4096`），同时在 `not use_prefix_caching` 时对已进入 Decode-only 的请求即时释放影子块，保留 `1,417,857` 无损 BF16 主 KV（`1.35× 1M`）且彻底消除 `C=2 524K` Synapse 回退。
+  4. **冷态 MME 描述符与 Prompt 桶未预热**（`direct_qsa_prefill.cpp`、`direct_qwen4_decode.cpp` + `qwen4.sh restart --warmup`）：补齐 QSA Prefill `nt=1..16`（覆盖全部 `M=512..8192` 步长 512，消除 `C=2 64K` 触发 `mme_M7680` 的 `+6.5 s` 冷 fork）及 Decode 全量 `decode_m_bucket` / `decode_m4_bucket` / QSA `batch=4..24 step 2` 预热；线上以 `qwen4.sh restart --warmup` 全预热 7 档 Prompt 桶（`128..8192`）+ 长文 QSA + `BS=2..12` 并发与 Vision（预热耗时 `48.0 s`，运行阶段 `not warmed-up=0`）。
+- **线上 `:8000` 修复前后核心实测对比**（`out=2048` 除 `C=4 64K out=512`）：
+  - `C=1 4K`：Prefill `3,266 → 15,321 tok/s (+369%)`、Decode `198.5 → 209.4 tok/s`
+  - `C=2 32K`：Prefill `13,677 → 21,096 tok/s (+54.2%)`、Decode `262.2 → 278.3 tok/s (+6.1%)`、TTFT2 `4.62 → 2.76 s (-40%)`
+  - `C=2 64K`：Prefill `8,119 → 21,836 tok/s (+168.9%)`、Decode `221.0 → 253.6 tok/s (+14.8%)`、TTFT2 `15.78 → 5.32 s (-66%, -10.5 s)`
+  - `C=2 131K`：Prefill `13,409 → 22,242 tok/s (+65.9%)`、Decode `159.9 → 215.7 tok/s (+34.9%)`、TTFT2 `18.87 → 10.44 s (-45%)`
+  - `C=2 262K`：Prefill `15,168 → 21,828 tok/s (+43.9%)`、Decode `133.4 → 163.2 tok/s (+22.3%)`、TTFT2 `33.41 → 21.26 s (-36%)`
+  - `C=2 524K`：Prefill `13,838 → 21,211 tok/s (+53.3%)`、Decode `86.7 → 108.3 tok/s (+24.9%)`、TTFT2 `73.11 → 43.75 s (-40%, -29.4 s)`（0 Synapse 回退）
+  - 稳态短文纯 Decode（512 tok 多样 4-Prompt）：Greedy `BS=1 242.1 / BS=4 523.2 / BS=12 756.8 tok/s`；Non-Greedy `BS=1 240.6 / BS=4 486.9 / BS=12 699.1 tok/s`；`C=1 524K` Prefill `22,540 tok/s` / Decode `208.6 tok/s`。
+- **验收与部署指纹**：
+  - `vllm-gaudi`：基线 `9feb3f773f9170cdfda8d34eff6d21afe33aad72` → **验收提交 `741d064fe9f180e6504d219d661c8047a772f2e9`**（9 文件 diff SHA-256 `c8d950c196ad32044cd4997ead71c078cf10d62315c34835cafeec1aaed6d4e5`，与 `<SERVER_HOME>/vllm-hpu/vllm-gaudi` **9/9 逐位一致**）
+  - `local-llm-server`：基线 `e55ad05f652d8d5aa68f1155825cd58402b00896` → **验收提交 `8cadef7aceab016841fed1bd06c5097d47a2a72a`**（3 文件 diff SHA-256 `5b33f5d120e4b0ec0766d9cfa4d7d5cbd0c670abf5db9f7e8abd5dd346215aae`）
+  - 构建产物 SHA-256：
+    - `build/hpu/_vllm_qwen4_direct.so`: `d6cf0972d669139701627a5be6f160aba2fe31b3f28eb6826ac489bd75a4c831`
+    - `build/hpu/vllm_mme_desc_gen`: `d8289616abbf26f40fa65b8cb97318b5375b0c03d052263b764a4149f6d89c8e`
+    - `build/hpu/libvllm_qwen4_tpc_bundle.so`: `a53d1a99726bb00479cd2ca64c0e96d9397c393220db60ca1e2e48d1284fa40f`
+    - `build/hpu/vllm_qwen4_tpc_bridge.so`: `d74dba585ac9536af957e7ab96b7d17ca51d08224a14b523d56985080f788152`
+  - 已部署 9 文件 SHA-256：
+    - `README.md`: `4f206d43ef4b6bffd089abc44bc181bc6137ac1fe8f9532d20447e7041e6c3c3`
+    - `docker-compose.yml`: `0e7d7e776951b3304e85010316c0d97a42c16f14ac29a3536f4b4b3bcf961ab8`
+    - `examples/serve_qwen4_35b_a3b_gaudi2.sh`: `c7fa468a29f0a482eda81ac0f861490b011e70aa28fd89f85d7eed8b41126c30`
+    - `tests/unit_tests/test_hpu_qwen4_moe.py`: `4cf535b41404d0d258392a3dc05c2c1303d86baf52b24035651642f9bd73d463`
+    - `vllm_gaudi/models/qwen4_moe.py`: `8fb476f028aca829df7a6688e961671a779bfc3aa75c2f45de7ace932c74ea87`
+    - `vllm_gaudi/ops/hpu_direct/direct_qsa_prefill.cpp`: `5bd851334377fcd7c4c6c4ba1a88d43e3a33f986193ab459eab97cf2e0f24f5e`
+    - `vllm_gaudi/ops/hpu_direct/direct_qwen4_decode.cpp`: `8919334d01211ee645ec370e986d2a55b71b9b2883d55433edcc91ebf61fee85`
+    - `vllm_gaudi/v1/worker/hpu_model_runner.py`: `90915d0953b6c53fb63e332869adb938b66e321172f2cd64c1756e72500ee9b8`
+    - `vllm_gaudi/v1/worker/hpu_worker.py`: `df67ac8390c6ef36e9efa09d8f7391fbe738f0eb966ba8dea44d368e0c447e8c`
+
+---
+
+### 1.1 上一轮已验收交付记录（Phase 12 Stages 1–3：Direct 3-Engine + 48 MiB SRAM + 2 MiB THP PLE + Async Pipelined Greedy & Non-Greedy，提交 `9feb3f7`）
 
 - **状态**：`accepted_committed`（已于 2026-12-16 通过人工验收并完成 `vllm-gaudi` 与 `gaudi2` 双仓提交）
 - **专题设计、排错与全维度实测**：详见 [PHASE12_DIRECT_SURPASS_PLAN.md §9](PHASE12_DIRECT_SURPASS_PLAN.md) 与 [BENCHMARKS.md §18](BENCHMARKS.md)
