@@ -3,7 +3,7 @@
 本仓库用于沉淀单卡 **Intel Gaudi2（HL-225）** 的模型适配、底层性能优化经验、校准硬件基准数据、失败路径复盘及可复现测试资产（验证环境：Habana 1.24.2、PyTorch `2.13.0a0+git2469d18`、eager `PT_HPU_LAZY_MODE=0`）。
 
 - **仓库定位与分工**：本仓库集中存放硬件能力核验、优化专题文档、工程手册、结构化硬件证据（`evidence/`）、探针脚本（`probes/`）、工作流模板（`workflows/`）与代表性补丁（`patches/`）；产品代码、便携脚本与单元测试分别位于以下两个独立仓库：
-  - **[`klzsysy/vllm-gaudi`](https://github.com/klzsysy/vllm-gaudi)**：面向 Intel Gaudi2 的 vLLM HPU 插件（原生 `Qwen4-35B-A3B` VLM + MTP + 23 枚 TPC-C 算子 + 1M 上下文优化）
+  - **[`klzsysy/vllm-gaudi`](https://github.com/klzsysy/vllm-gaudi)**：面向 Intel Gaudi2 的 vLLM HPU 插件（原生 `Qwen4-35B-A3B` VLM + MTP + **Embedded Direct 三引擎 64 核** + **27 枚 Stage 0 TPC-C 核** + 48 MiB SRAM + 2 MiB THP Host PMMU PLE + 1M 上下文优化与 `Makefile` 容器化一键打包）
   - **[`klzsysy/ComfyUI-Gaudi`](https://github.com/klzsysy/ComfyUI-Gaudi)**：面向 Intel Gaudi2 的 ComfyUI HPU 适配（DiT / VAE / Qwen3.5 / Qwen3-VL 与 29 枚 TPC-C 算子）
 
 ---
@@ -15,10 +15,10 @@
 | [comfyui-hpu/README.md](comfyui-hpu/README.md) | **ComfyUI Gaudi2 优化知识库总入口**（最新全量性能速查表与按专题导航） |
 | [comfyui-hpu/PROGRESS.md](comfyui-hpu/PROGRESS.md) | 当前线上已验收状态、全历史优化里程碑总表、剩余机会与失败候选重测条件 |
 | [comfyui-hpu/ENVIRONMENT.md](comfyui-hpu/ENVIRONMENT.md) | 服务器目录约束、`init-hpu.sh`/`start-hpu.sh` 运维、模型存储清单与复现命令 |
-| [vllm-hpu/README.md](vllm-hpu/README.md) | **Gaudi2 LLM 推理（vLLM / Qwen 系列）知识库入口**（含 [框架选型调查](vllm-hpu/FRAMEWORK_EVALUATION.md)、[Qwen4-35B-A3B 适配计划](vllm-hpu/QWEN4_35B_A3B_ADAPTATION_PLAN.md)、**[vLLM 优化工程手册](vllm-hpu/OPTIMIZATION_PLAYBOOK.md)** 与 [实机优化基准](vllm-hpu/BENCHMARKS.md)） |
+| [vllm-hpu/README.md](vllm-hpu/README.md) | **Gaudi2 LLM 推理（vLLM / Qwen 系列）知识库入口**（含 [当前线上状态](vllm-hpu/PROGRESS.md)、[Phase 12 Direct 三引擎方案](vllm-hpu/PHASE12_DIRECT_SURPASS_PLAN.md)、**[vLLM 优化工程手册](vllm-hpu/OPTIMIZATION_PLAYBOOK.md)** 与 [实机优化基准](vllm-hpu/BENCHMARKS.md)） |
 | [gaudi2-hardware.md](gaudi2-hardware.md) | Gaudi2 HL-225 实测硬件边界（MME/TPC/HBM/SRAM/VLM、FP8 范围、原生 INT8 MME 阴性结论） |
 | [Qwen-Image-2.1-Turbo/README.md](Qwen-Image-2.1-Turbo/README.md) | 独立 Diffusers 流程在 Gaudi2 上运行 `Qwen-Image-2.1-Turbo` 的实数域 RoPE 补丁与指南 |
-| [AGENTS.md](AGENTS.md) | 优化交付流程（暂存 → 部署验证 → 人工验收 → 提交）与仓库/服务器操作边界 |
+| [AGENTS.md](AGENTS.md) | 优化交付流程（暂存 → 部署验证 → 人工验收 → 提交）与仓库/服务器操作边界；`vllm-gaudi` 验收后容器发布闭环见 [vllm-gaudi-release Skill](.agents/skills/vllm-gaudi-release/SKILL.md) |
 
 ---
 
@@ -28,7 +28,7 @@
 
 - **底层工程与测量方法**
   - [Gaudi2 TPC-C / Synapse RMW / 编译工程手册](comfyui-hpu/optimization/GAUDI2_KERNEL_PLAYBOOK.md)：ComfyUI 29 枚生产 TPC-C 核总表、0-LUT 解锁 80 KiB VLM、Synapse 16 MiB 单 `rmw_s` 铁律、避免破坏 MME↔TPC SRAM 捆绑原则及外部参考源码快照。
-  - [Gaudi2 vLLM / 混合 MoE 优化工程手册](vllm-hpu/OPTIMIZATION_PLAYBOOK.md)：vLLM 23 枚生产 TPC-C 核（与 ComfyUI 合计 **52 核**）与单文件代理构建、256E MoE 三段路由、双精度标量 FP8、原生 1M 长上下文、虚拟映射 FP8 KV 影子缓存、页缓存驱逐 Recipe 修复及 Decode 优先并发调度经验。
+  - [Gaudi2 vLLM / 混合 MoE 优化工程手册](vllm-hpu/OPTIMIZATION_PLAYBOOK.md)：**Embedded Direct 三引擎（64 枚 0-LUT Direct 核）+ 27 枚 Stage 0 TPC-C 核**（与 ComfyUI 29 核合计 **120 枚 Gaudi2 定制核**）、48 MiB SRAM 零同步异步流水线、2 MiB THP Host PMMU PLE、`10 GiB (1M)` 虚拟映射 FP8 KV 影子池与 Decode-only 实时回收、`INTERVAL=4` 并发调度与容器化发布经验。
   - [性能测量、硬件校准与交付规范](comfyui-hpu/optimization/MEASUREMENT.md)：AXI 返回 beat BMON 字节校准公式、`hl-smi utilization.aip` 功率公式、四维效率口径与 12 类测量陷阱。
   - [运行时与故障定位手册](comfyui-hpu/optimization/RUNTIME.md)：Eager/Lazy/HPUGraph 边界，以及 RMW 异步 UAF NaN、`SIGPIPE`、55s 动态容量冷编译、ComfyUI-Manager `uv.toml` 防护等故障根因速查。
 - **分模型优化数据与淘汰路径**
@@ -46,7 +46,7 @@
 | **Qwen-Image 2.1 BF16 DiT** | 2MP / 3MP / 4MP（8 步 CFG1.2） | `16.83 / 33.88 / 54.02 s` → **`10.46 / 18.86 / 28.16 s`** | `1.61–1.92×`（5MP `41.12 s`），4MP 显存 `-60.5 GiB`，MME 占空比 `80–82%` |
 | **Qwen3.5 9B PE（FP8+MTP）** | 4096 自然扩写（`thinking=True`） | `20.92 s` (`100 tok/s`) → **`5.97 s`** (`237–280 tok/s`) | `3.51×`，同 shape 下界效率 `83.4%`，`4.72 GB/tok`，8189 整图 `32.2 → 17.1 s` |
 | **Qwen3-VL 8B（FP8 / BF16）** | WF#11 2778-tok 扩写（已验收 `11dcfcc6`） | `3.95 / 5.95` → **`169.4 / 122.6 tok/s`** | **`42.9× / 20.6×`**（BF16 持续 `1.931 TB/s`），BMON 零溢写，贪婪 `32/32` 精确一致 |
-| **Qwen4-35B-A3B（[vllm-gaudi](https://github.com/klzsysy/vllm-gaudi), 1M）** | 1M 原生上下文 + `C=1/2/4 × 4K–512K`（Phase 11） | Eager `1.78 tok/s` → **`BS=1 188–212 / BS=12 593.3 tok/s`**；`C=1` Prefill **`13,914–8,988`**、`C=2` **`7,790–9,494 tok/s`** | **23 核 TPC-C** + `5 GiB` 虚拟 FP8 KV 影子（主 KV `1.06M` 无损 BF16）、Host RAM `6.9 GiB`、64K/135K/535K NIAH 100%、`221/221` 单测 |
+| **Qwen4-35B-A3B（[vllm-gaudi](https://github.com/klzsysy/vllm-gaudi), 1M）** | 单卡原生 1M 上下文 + `BS=1..12` Decode + `C=1/2/4 × 4K–512K`（Phase 12 Direct + Post-Direct，已验收 `2142258` / Docker `9f579b03d639`） | Eager `1.78 tok/s` → 稳态 Greedy **`BS=1 260.4 / BS=4 556.0 / BS=8 719.8 / BS=12 787.8 tok/s`**（纯 Decode **`838 tok/s`**），Non-Greedy `BS=1 212–241 / BS=12 699–758 tok/s`；长文 Prefill **`32K–512K 22.5K–23.6K tok/s`**、`C=2 32K–524K` Prefill **`21.1K–22.2K tok/s`** / Decode **`278.3 → 108.3 tok/s`**（`C=4 64K 20.4K / 153.2 tok/s`） | **Embedded Direct 三引擎（`5×EDMA \|\| 2×MME \|\| 24×TPC` + 48 MiB SRAM + 64 枚 0-LUT Direct 核 + 27 枚 Stage 0 核）+ 2 MiB THP Host PMMU PLE** + `10 GiB (1M)` FP8 影子池实时回收（无损 BF16 主 KV **`1.42M` = `1.35× 1M`**）、`54/54` GDN 数值、356K 3-NIAH 100%、`214/214` 单测、`docker.io/klzsysy/vllm-gaudi:gaudi2-1.24.2-qwen4` 实机容器上线 |
 | **Wan 2.2 / Qwen2.1 VAE** | 2MP / 4MP BF16 解码 | `1,098 / 2,189 ms` → **`415.6 / 892.2 ms`** | `2.64× / 2.45×`，0 ms 冷启，HBM 写 `-78.3%`，对 CPU FP32 PSNR 反升 `+2.48 dB` |
 | **MOSS FP8 DiT（V5.5）** | `1088×1936`（15 步 CFG3.0） | `17.18 s` (DiT) / `18.83 s` (8189) → **`10.95 / 12.33 s`** | `1.57× / 1.53×`，MME 活跃 `60 → 76.7%`，显存 `-79%`，47/47 压测零 NaN |
 

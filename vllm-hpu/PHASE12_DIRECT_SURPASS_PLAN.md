@@ -1,7 +1,7 @@
 # Phase 12+：`vllm-gaudi` vs `GaudiInfer` 性能根因解剖与全面超越方案（单卡 Intel Gaudi2 · `Qwen4-35B-A3B`）
 
-创建日期：2026-12-15（Asia/Shanghai）  
-状态：**Stage 0 (Phase 12) 实施中 — QSA Prefill 默认模式已按 0 号卡真实权重实测拍板为 `tilemax (q_tile=128, m_sel=768)`**  
+创建日期：2026-12-15 · 更新于 2026-12-17（Asia/Shanghai）  
+状态：**全部完成人工验收并容器化上线（Stage 0 `346c373` → Stage 1–3 Direct 3-Engine `9feb3f7` → §10 Post-Direct 并发/1M 影子池/全预热与 Docker 一键打包 `741d064` → `2142258`，Docker `9f579b03d639`）**  
 已确认范围：
 - **实施节奏**：选项 A — 先落地 **Stage 0（Phase 12 栈内快赢）**，再推进 **Stage 1–3 嵌入式 Direct 三引擎（`5×EDMA || 2×MME || 24×TPC` + 48 MiB SRAM）**；
 - **投机解码边界**：**不引入外部草稿模型（DFlash2）**，聚焦模型自带官方 1 层 MTP（`Official-MTP-Tree4` + 16-gram 精确后缀 + 多路连续批处理合批）；
@@ -251,8 +251,9 @@
 
 - **状态**：`accepted_committed`（针对 `llm-api-benchmark` 实测并发 Prefill/Decode 与冷编译刺穿完成闭环修复并通过人工验收）
 - **版本指纹**：
-  - `vllm-gaudi` 提交：`741d064fe9f180e6504d219d661c8047a772f2e9`（基线 `9feb3f773f9170cdfda8d34eff6d21afe33aad72`，9 文件 diff SHA-256 `c8d950c196ad32044cd4997ead71c078cf10d62315c34835cafeec1aaed6d4e5`）
+  - `vllm-gaudi` 提交：`741d064fe9f180e6504d219d661c8047a772f2e9`（Post-Direct 修复，9 文件）→ `036a72f` → **`21422582c63cc2ecb6267bebfe1d97166e5fea72`**（`Makefile` 一键打包、`-qwen4` 后缀标签与分阶段推送、`direct_hc_gate_mix_quant.c` 常量开关修复与 `VLLM_QWEN4_MME_DESC_CACHE` 持久化）
   - `local-llm-server` 提交：`8cadef7aceab016841fed1bd06c5097d47a2a72a`（基线 `e55ad05f652d8d5aa68f1155825cd58402b00896`，3 文件）
+  - Docker 镜像：`docker.io/klzsysy/vllm-gaudi`（`:gaudi2-1.24.2` / `:gaudi2-1.24.2-qwen4` / `:latest`，ID `9f579b03d639`，`6.77 GB`，digest `sha256:f2235314ef3308fd0cf32c2e8bb19a679a1a77fded5e335dedcccb26324d646a`，已实机容器上线 `:8000` 并通过全预热与冒烟验证）
   - 构建产物：`build/hpu/_vllm_qwen4_direct.so` (`d6cf0972d669139701627a5be6f160aba2fe31b3f28eb6826ac489bd75a4c831`)
 - **4 项落地修补与口径修正**：
   1. **Benchmark Qwen4 思考开关修复**：`local-llm-server/llm-api-benchmark/src/js/prompt.mjs` 扩展自动关思考正则 `qwen.?3 → qwen.?[34]`（`27/27` 单测 PASS，重建 `llm-api-benchmark.html`），消除 `Qwen4-35B-A3B` 误开 `<think>` 导致的 MTP 接受率与输出分布偏移。

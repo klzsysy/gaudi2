@@ -1,6 +1,6 @@
 # 当前状态、优化里程碑与后续方向（vLLM-Gaudi / Qwen4）
 
-更新于 2026-12-16（Asia/Shanghai）。本文件汇总 `vllm-gaudi` 在单卡 Intel Gaudi2 上的线上部署状态、历次关键优化里程碑与完整调查交付记录，以及后续高杠杆优化方向与实测淘汰路径重测条件。
+更新于 2026-12-17（Asia/Shanghai）。本文件汇总 `vllm-gaudi` 在单卡 Intel Gaudi2 上的线上部署状态、历次关键优化里程碑与完整调查交付记录，以及后续高杠杆优化方向与实测淘汰路径重测条件。
 
 ---
 
@@ -8,12 +8,12 @@
 
 | 项目 | 当前值 |
 |---|---|
-| 线上服务与目录 | `http://<VLLM_HOST>:8000`（单卡 HL-225 AIP 1 `module_id=6`，另一张 AIP 0 `module_id=7` 保持空闲）· `<SERVER_HOME>/vllm-hpu/vllm-gaudi` · 模型 `<SERVER_HOME>/models/Qwen4-35B-A3B-Gaudi2-FP8` |
-| **当前已验收部署（Phase 12 Post-Direct：并发调度 + 1M 影子池 + 全量预热）** | **状态：`accepted_committed`**（针对 `llm-api-benchmark` 实测并发 Prefill/Decode 偏低与冷编译刺穿的 4 项闭环修复：① `local-llm-server/llm-api-benchmark` 修复 `Qwen4` 思考自动关闭正则；② `VLLM_HPU_PREFILL_SCHEDULE_INTERVAL` 经 Card 0 Pareto 标定由 `48 → 4`；③ Qwen4 FP8 KV 影子池默认由 `4096 → 8192` 块（`1M` / `10 GiB` 自动 HBM 护栏）+ 无前缀缓存时 Decode-only 及时释放影子块，彻底根除 `C=2 524K` Synapse 回退；④ Direct Prefill/Decode MME 描述符全形状预热 + `:8000` 全 7 档 Prompt 桶预热，同步更新 `README.md` 与 `docker-compose.yml`。产品提交 **`vllm-gaudi@741d064fe9f180e6504d219d661c8047a772f2e9`**（基线 `9feb3f773f9170cdfda8d34eff6d21afe33aad72`，9 文件 diff SHA-256 `c8d950c196ad32044cd4997ead71c078cf10d62315c34835cafeec1aaed6d4e5`，9/9 逐位哈希一致部署至 `<SERVER_HOME>/vllm-hpu/vllm-gaudi`）与 **`local-llm-server@8cadef7aceab016841fed1bd06c5097d47a2a72a`**，已于 2026-12-16 通过人工验收并完成三仓提交推送，元信息写入 `<SERVER_HOME>/vllm-hpu/.run/deployed-version.json`） |
+| 线上服务与目录 | `http://<VLLM_HOST>:8000`（单卡 HL-225 AIP 1 `module_id=6`，运行 Docker 容器 `vllm-gaudi` `klzsysy/vllm-gaudi:gaudi2-1.24.2-qwen4` / ID `9f579b03d639`；AIP 0 `module_id=7` 空闲）· 洁净同步代码目录 `<SERVER_HOME>/vllm-hpu/vllm-gaudi`（`origin/main@2142258`，`vllm-gaudi-dev` 已清理）· 模型 `<SERVER_HOME>/models/Qwen4-35B-A3B-Gaudi2-FP8` |
+| **当前已验收部署（Phase 12 Post-Direct + 容器化发布）** | **状态：`accepted_committed`**（针对 `llm-api-benchmark` 实测并发 Prefill/Decode 偏低与冷编译刺穿的 4 项闭环修复：① `local-llm-server/llm-api-benchmark` 修复 `Qwen4` 思考自动关闭正则；② `VLLM_HPU_PREFILL_SCHEDULE_INTERVAL` 经 Card 0 Pareto 标定由 `48 → 4`；③ Qwen4 FP8 KV 影子池默认由 `4096 → 8192` 块（`1M` / `10 GiB` 自动 HBM 护栏）+ 无前缀缓存时 Decode-only 及时释放影子块，彻底根除 `C=2 524K` Synapse 回退；④ Direct Prefill/Decode MME 描述符全形状预热 + 全 7 档 Prompt 桶预热，补齐 `Makefile` 一键打包（`:gaudi2-1.24.2` / `:gaudi2-1.24.2-qwen4` / `:latest`）、`VLLM_QWEN4_MME_DESC_CACHE` 持久化及 `direct_hc_gate_mix_quant.c` 常量开关修复。产品提交 **`vllm-gaudi@741d064` → `036a72f` → `21422582c63cc2ecb6267bebfe1d97166e5fea72`**、**`local-llm-server@8cadef7aceab016841fed1bd06c5097d47a2a72a`**，镜像 `9f579b03d639` 已推送内部暂存仓与 Docker Hub 并在 `:8000` 实机容器化上线验收，发布流程固化于 [`.agents/skills/vllm-gaudi-release/SKILL.md`](../.agents/skills/vllm-gaudi-release/SKILL.md)，元信息写入 `<SERVER_HOME>/vllm-hpu/.run/deployed-version.json`） |
 | 上一已验收产品提交 | **`9feb3f773f9170cdfda8d34eff6d21afe33aad72`**（Phase 12 Stages 1–3，`accepted_committed`）· 更早：`346c3734`（Phase 12 Stage 0）→ `51cfbe1b` / `4fd3afc`（Phase 11）→ `a0f755e1`（Phase 10）→ `b3a0e531`（Phase 9） |
-| 运行环境 | 单卡 Gaudi2 HL-225（`98,304 MiB` HBM2E）、Habana `1.24.2-52a555d`、Python 3.10、PyTorch `2.13.0a0+git2469d18`、eager `PT_HPU_LAZY_MODE=0`、`async_scheduling=True` + `HPUAsyncScheduler`、`max_model_len=1048576`、`max_num_seqs=12`、`max_num_batched_tokens=8320`、`PREFILL_CHUNK_CAP=8192`、`INTERVAL=4`、`MTP K=2`、`VLLM_QWEN4_DIRECT_ENGINE=1`、`VLLM_QWEN4_DIRECT_PREFILL=1`、`VLLM_QWEN4_PLE_MODE=auto (thp)`、`VLLM_QWEN4_DIRECT_ASYNC_PIPE=1`、`VLLM_QWEN4_DIRECT_FUSED_NONGREEDY=1`、`VLLM_QWEN4_DIRECT_FAST_PLAN256=1`、无损 BF16 主 KV `1,417,857 tokens`（`1.35× 1M`）+ `10.0 GiB`（`8192` 块 / `1M`）虚拟映射 FP8 KV 影子缓存（Decode-only 实时回收） |
-| 生产算子与直连运行时 | **64 枚 0-LUT Direct TPC-C 核** + `_vllm_qwen4_direct.so`（全 MME 形状预热，冷启动复用缓存 `260.9 ms`）+ `vllm_mme_desc_gen` + **27 枚 Stage 0 回退 TPC-C 核**（`tools/build_qwen4_tpc.py --check` PASS，一键 `VLLM_QWEN4_DIRECT_ENGINE=0` 无损回退 Stage 0） |
-| 自动化回归与健康 | Qwen4 全套 HPU+CPU 单元测试 **`214 passed, 0 failed` (`85.75 s`)**；`llm-api-benchmark` 单元测试 **`27 passed, 0 failed`**；线上 `:8000` 暖态验证 **`not warmed-up=0` / `ERROR=0` / `Synapse fallback=0`**；Thinking OFF/ON、Tool Call、Vision、`/v1/responses` 全绿 |
+| 运行环境 | 单卡 Gaudi2 HL-225（`98,304 MiB` HBM2E）、Habana `1.24.2-481`（容器 Ubuntu 24.04 Python 3.12 / 宿主机 Ubuntu 22.04 Python 3.10）、PyTorch `2.13.0a0+git2469d18`、eager `PT_HPU_LAZY_MODE=0`、`async_scheduling=True` + `HPUAsyncScheduler`、`max_model_len=1048576`、`max_num_seqs=12`、`max_num_batched_tokens=8320`、`PREFILL_CHUNK_CAP=8192`、`INTERVAL=4`、`MTP K=2`、`VLLM_QWEN4_DIRECT_ENGINE=1`、`VLLM_QWEN4_DIRECT_PREFILL=1`、`VLLM_QWEN4_PLE_MODE=auto (thp)`、`VLLM_QWEN4_DIRECT_ASYNC_PIPE=1`、`VLLM_QWEN4_DIRECT_FUSED_NONGREEDY=1`、`VLLM_QWEN4_DIRECT_FAST_PLAN256=1`、`VLLM_QWEN4_MME_DESC_CACHE=/cache/vllm-gaudi-qwen4/mme_descs`、无损 BF16 主 KV `1,417,857 tokens`（`1.35× 1M`）+ `10.0 GiB`（`8192` 块 / `1M`）虚拟映射 FP8 KV 影子缓存（Decode-only 实时回收） |
+| 生产算子与直连运行时 | **64 枚 0-LUT Direct TPC-C 核** + `_vllm_qwen4_direct.so`（全 MME 形状预热，容器复用缓存 `180.1 ms` 就绪）+ `vllm_mme_desc_gen` + **27 枚 Stage 0 回退 TPC-C 核**（`tools/build_qwen4_tpc.py --check` PASS，一键 `VLLM_QWEN4_DIRECT_ENGINE=0` 无损回退 Stage 0） |
+| 自动化回归与健康 | Qwen4 全套 HPU+CPU 单元测试 **`214 passed, 0 failed` (`85.75 s`)**；`llm-api-benchmark` 单元测试 **`27 passed, 0 failed`**；线上 `:8000` 暖态验证 **`not warmed-up=0` / `ERROR=0` / `Synapse fallback=0`**；容器 `vllm-gaudi` 实机 `81 s` 就绪 + `47.2 s` 预热，Thinking OFF/ON、Tool Call、Vision、`/v1/responses` 全绿 |
 
 ---
 
@@ -284,7 +284,7 @@
 
 ---
 
-## 2. 优化里程碑总表（Phase 1–11）
+## 2. 优化里程碑总表（Phase 1–12）
 
 按时间顺序记录 `vllm-gaudi` 对 `Qwen/Qwen4-35B-A3B` 的全栈适配与优化演进（详表见各专题文档）：
 
@@ -298,29 +298,35 @@
 | 12-07 | Phase 8 (`ebabe124`) | 19 核 TPC + 鸽巢 3D MoE + 全 1M Tile-Union + 防碎块调度 | 零拷贝 TPC MoE 提至 `T≤128` + `MAX_NUM_SEQS=12` 精确分桶；`VLLM_HPU_MIN_PREFILL_CHUNK=2048` 防碎块；Kernel #18/#19 鸽巢 3D Prefill MoE；全 1M 双层 `t_q=32/16` 头共享 Tile-Union；40L 标量 FP8 预填充 | 纯 Decode BS=8 `421.8` / BS=12 `470.0 tok/s`；`C=8 8K` Prefill **`4.09×`**；24/24 并发矩阵零失败；193/193 单测 | [BENCHMARKS §3, §13](BENCHMARKS.md) |
 | 12-08 | Phase 9 (`b3a0e531` → `6c0cb09`) | 20 核 TPC + Prefill Roofline 压榨 + Docker 打包 | Kernel #20 `qsa_prefill_topk_summed`（0-LUT）；排序鸽巢 MoE 扩至 `T≤16384`；纯 PT HC + 行主序 Conv1d + 16H GDN + `rms_norm_fast`；单张量静态编译 FP8 KV 桶量化 + 原生 `fp8_sdpa`（`<=768K`） | 4K–512K Prefill **`13,477 / 14,657 / 10,862 / 10,046 / 9,177 / 8,172 tok/s`**（`+39%..+168%`）；534K NIAH `7,526 tok/s`；198/198 单测 | [BENCHMARKS §14](BENCHMARKS.md) |
 | 12-13 | Phase 10 (`a0f755e1`) | 21 核 TPC + 并发 Decode 优先调度 + P0–P2 + MTP 异步修复 | 修复 MTP `draft_vllm_config` 篡改主引擎 `async_scheduling=False`；按 Token 比例缩放的 Decode 优先调度（绕过上游 `prefill_capacity_bound`）+ 单步单 Prefill + 128 对齐；P1 固定容量 Decode Prep；P2a 3-query 融合 QSA `s1`；P2b 4 路 VPU 流水 `w13_silu`；P2c **Kernel #21 `vllm_vocab_topk_bf16`** + 唯一 `PyCodeObject` 根治采样器 `recompile_limit=8` 悬崖 | `C=2 512K` Decode **`17.3 → 104.8 tok/s` (`6.06×`)**、TPOT `62.41 → 12.16 ms` (`5.13×`)；`C=4 64K` TPOT `53.98 → 9.62 ms` (`5.6×`)；纯 Decode **`BS=12 550.7 / 496.1 tok/s`**（`0` 卡顿）；**`211/211`** 单测全绿 | [BENCHMARKS §15](BENCHMARKS.md) · [PLAYBOOK](OPTIMIZATION_PLAYBOOK.md) |
-| **12-13** | **Phase 11 (`4fd3afc`)** | **23 核 TPC + 500K 内单卡 Prefill 全栈重构（W0–W3）** | W0 分离 Prefill/Decode 预算（`CAP=8192/MNBT=8320`）+ 续块比例缩放 + `INTERVAL=48` + 极小尾块绕过 + `5120/6144` 桶 + 9 处 `PyCodeObject` 隔离；W1 MoE `scatter_` + GDN `blk=64` 混合求逆；W2 精确尾块桶/逆序扫描 + **Kernel #20 v2 SWAR**；W3 `macro_m=128/64` + **`5 GiB` 虚拟映射 FP8 KV 影子缓存** + **编译态 2D 位移槽位解析 (`8.5×`)** + **Kernel #22/#23 2 阶段 0-LUT SIMD 去重与位平面展开 (`7.8–9.6×`)** | `C=1` 全线反超 Ph9/Ph10（`32K+4 +44.5%`、`64K 11,354`、`128K+99 +20.2%`、`256K 9,893`、`512K 8,988 / 58.3s` 省 `-7.27s`）；`C=2` 全档 **`+11%~+67.5%`**（`512K TTFT2 -17.4s`）且 TPOT `5.11–8.56 ms`；纯 Decode 反升 **`BS=1 211.8/188.1`、`BS=12 593.3/562.8`**；`64K/135K/535K` NIAH 100%；**`221/221`** 单测全绿 | [PHASE11_PREFILL_PLAN](PHASE11_PREFILL_PLAN.md) · [BENCHMARKS §16](BENCHMARKS.md) |
+| 12-13 | Phase 11 (`4fd3afc` → `51cfbe1`) | 23 核 TPC + 500K 内单卡 Prefill 全栈重构（W0–W3） | W0 分离 Prefill/Decode 预算（`CAP=8192/MNBT=8320`）+ 续块比例缩放 + `INTERVAL=48` + 极小尾块绕过 + `5120/6144` 桶 + 9 处 `PyCodeObject` 隔离；W1 MoE `scatter_` + GDN `blk=64` 混合求逆；W2 精确尾块桶/逆序扫描 + **Kernel #20 v2 SWAR**；W3 `macro_m=128/64` + **`5 GiB` 虚拟映射 FP8 KV 影子缓存** + **编译态 2D 位移槽位解析 (`8.5×`)** + **Kernel #22/#23 2 阶段 0-LUT SIMD 去重与位平面展开 (`7.8–9.6×`)** | `C=1` 全线反超 Ph9/Ph10（`64K 11,354`、`256K 9,893`、`512K 8,988 / 58.3s` 省 `-7.27s`）；`C=2` 全档 **`+11%~+67.5%`**；纯 Decode 反升 **`BS=1 211.8/188.1`、`BS=12 593.3/562.8`**；`64K/135K/535K` NIAH 100%；**`221/221`** 单测全绿 | [PHASE11_PREFILL_PLAN](PHASE11_PREFILL_PLAN.md) · [BENCHMARKS §16](BENCHMARKS.md) |
+| 12-15 | Phase 12 Stage 0 (`346c373`) | 27 核 TPC + 2 TB/s 转置 MoE + 0-LUT BF16 GDN + Tile-Max QSA | 新增 `#24–#27` 转置 `[E,K,N]` 24-TPC 外积去重 MoE（`1.83–2.06 TB/s`）；重写 0-LUT `76 KiB` VLM 原生 BF16 GDN（`1.37–1.56×`）；实测标定默认 `tilemax (128/768)` QSA Prefill | **`BS=12 Greedy 700.3` / Non-Greedy `659.5 tok/s`**（首次破 700）；Prefill `64K–262K` 跃升 **`16.1K–16.4K tok/s` (`+33%~+59%`)**；3-NIAH `9/9` | [PHASE12 §7–8](PHASE12_DIRECT_SURPASS_PLAN.md) · [BENCHMARKS §17](BENCHMARKS.md) |
+| 12-16 | Phase 12 Stages 1–3 (`9feb3f7`) | **Embedded Direct 三引擎（64 核）+ 48 MiB SRAM + 2 MiB THP PLE + Async Pipelined Direct** | 嵌入式 SCAL Direct 运行时直接驱动 `5×EDMA \|\| 2×MME \|\| 24×TPC` 与 48 MiB SRAM（64 枚 0-LUT Direct 核）；`19.07 GiB` FP8 PLE 迁入 2 MiB THP Host PMMU（0 HBM）；40L Streaming Rolling-SRAM Direct Prefill + GDN 尾块竞态根治（`54/54` 数值 PASS）；双缓冲零同步 Async Pipelined Greedy & Non-Greedy Top-K/P Direct Decode（Host 提交 `0.13–0.31 ms`, `sync=0`） | 稳态 Greedy **`BS=1 260.4 / BS=4 556.0 / BS=8 719.8 / BS=12 787.8 tok/s`**（纯 Decode **`838 tok/s`**, 反超 `GaudiInfer`）；多样 Non-Greedy **`BS=12 757.8 tok/s`**；Prefill **`32K–512K 22.6K–23.7K tok/s`**（+45–50%）；356K 3-NIAH `9/9` | [PHASE12 §9](PHASE12_DIRECT_SURPASS_PLAN.md) · [BENCHMARKS §18](BENCHMARKS.md) |
+| **12-16..17** | **Phase 12 Post-Direct + Docker 发布 (`741d064` → `2142258`)** | **并发 `INTERVAL=4` + `1M` 影子池/回收 + 全量 MME 预热 + Benchmark 修复 + 容器化发布** | 修复 `local-llm-server/llm-api-benchmark` Qwen4 关思考正则（`8cadef7`）；Pareto 标定 `INTERVAL: 48 → 4`；FP8 影子池扩至 `8192` 块（`1M / 10 GiB` 自动 HBM 护栏）+ Decode-only 实时回收（主 KV `1.42M` 无损 BF16）；补全 Direct MME `nt=1..16` 与全量 Decode 桶预热；修复 `direct_hc_gate_mix_quant.c` 常量开关、持久化 `MME_DESC_CACHE`、新增 `Makefile`（`:gaudi2-1.24.2-qwen4` + 分阶段推送）与发布 Skill | 线上 `:8000` `C=1 4K` **`+369%`**、`C=2 32K–524K` Prefill **`21.1K–22.2K tok/s` (`+44%~+169%`)**、Decode **`+6%~+35%`**、TTFT2 **`-36%~-66%`**（`524K -29.4 s`, 0 Synapse 回退）、`not warmed-up=0`、`214/214` 单测；镜像 `9f579b03d639` 全量推送并在 `:8000` 实机容器化上线 | [PHASE12 §10](PHASE12_DIRECT_SURPASS_PLAN.md) · [BENCHMARKS §19](BENCHMARKS.md) · [Skill](../.agents/skills/vllm-gaudi-release/SKILL.md) |
 
 ---
 
 ## 3. 剩余高杠杆优化方向与边界
 
-单卡 Gaudi2 HL-225 上，纯 Decode（`BS=1 197.7 / 176.5 tok/s`，`BS=12 550.7 / 496.1 tok/s`）、长上下文 Prefill（`8K 14,657 / 512K 8,172 tok/s`）与单卡并发交错调度（`C=2 4K–512K` `105–248 tok/s`）均已逼近单卡共享时间片的物理边界。后续有价值的投入方向如下：
+单卡 Gaudi2 HL-225 上，**Embedded Direct 三引擎**已将稳态纯 Decode（`BS=1 260.4 / BS=12 787.8–838 tok/s`）、多样 Non-Greedy Decode（`BS=1 212–241 / BS=12 699–758 tok/s`）、长上下文 Prefill（`32K–512K 22.5K–23.7K tok/s`，`~350 ms/8K chunk`）与单卡并发混排（`C=2 32K–524K` Prefill `21.1K–22.2K tok/s`、`C=2 524K` 观测 Decode `108.3–116.6 tok/s` 达单卡物理下限 `93–99.7%`）全面推近硬件屋顶。后续具备实质杠杆的方向如下：
 
 | 优先级 | 方向 | 现状与剩余空间 | 约束与准入条件 |
 |---|---|---|---|
-| **P1** | **双卡 Gaudi2 并行扩展（DP=2 或 Prefill-Decode 分离）** | 当前服务器配备双卡 Gaudi2（Card 0 空闲）；单卡下重 prefill（`~800 ms`）与活跃 decode 仍必须分时共享同一芯片。双卡部署 **DP=2** 可直接令并发总吞吐翻倍，或采用 **1P1D（Card 0 专跑 Prefill + Card 1 专跑 Decode + KV 传输）**彻底消除混排时 `~500–820 ms` 的周期性单步尖峰 | 需实测双卡间 PCIe / RoCE KV 传输延迟是否低于单 chunk prefill 收益；DP=2 接入成本最低、立竿见影 |
-| **P2** | **长上下文非 8K 尾块预热与 QSA Tile-Union 分桶收敛** | `C=1` 首次命中 `18,529`（16K 非对齐尾块）与 `73,897`（64K 非对齐尾块）仍可见一次 `~2–5 s` 冷编译，影响首次 `obsPF`（第二次立即回升至 `>10K tok/s`） | 可在启动预热中补 2–3 个典型中长上下文尾块桶，或进一步对齐 QSA Tile-Union `u_cap` 离散档位 |
+| **P1** | **双卡 Gaudi2 并行扩展（DP=2 或 1P1D 分离）** | 当前服务器配备双卡 Gaudi2（AIP 0 空闲）；单卡下即使 Direct 8K chunk 已压至 `~350 ms`，重 Prefill 与活跃 Decode 仍需分时共享单卡。双卡 **DP=2** 可直接将并发吞吐与长文服务能力翻倍；**1P1D（AIP 0 专跑 Prefill + AIP 1 专跑 Decode + KV 传输）**可彻底消除并发混排时 `~380 ms` 周期性 chunk 间隔并释放单卡 `C=2 524K` 物理限制 | DP=2 接入成本最低、立竿见影；1P1D 需实测双卡间 PCIe / RoCE KV 传输延迟收益 |
+| **P2** | **Host RAM 前缀缓存（`64 GiB` 级别）与多轮长文复用** | 当前原生 `1M` 配置默认关闭 `--enable-prefix-caching` 以保单卡 HBM 容量（剩余 ~65 GiB Host RAM 未用作长文 KV 缓存）；多轮超长对话场景接入 Host 前缀缓存可实现秒级 TTFT | 需兼容紧凑 GDN / QSA 压缩索引 / PLE 三套状态的持久化快照与恢复 |
 | **P3** | **按语料频次重排的 MTP 词表 Shortlist** | 248K `lm_head` 在 Decode 与 MTP 中仍占可观带宽；此前已证伪朴素前 `64K` ID 截断（丢中文高频词），需离线构造频次重排映射表 | 需实测中英代码多语种接受率损失 `< 1%` 且保持精确目标验证分布 |
-| **P4** | **更高并发批次（`BS > 12`）MoE 算子切换阈值重标定** | 当前 `MAX_NUM_SEQS=12`（`T≤36`）全部由 4 路流水 TPC-C MoE 覆盖；若未来将 `MAX_NUM_SEQS` 放宽至 `24–32`（`T=72..96`），需在 `T=48..128` 重新 A/B 4 路流水 TPC vs 排序鸽巢 3D FP8 MME 的交叉点 | 需配合 HBM KV 容量预算与全并发矩阵回归 |
+| **P4** | **更高并发批次（`BS > 12`）Direct 内存与分桶扩展** | 当前 `MAX_NUM_SEQS=12`（`T≤36`）全部由 Direct 3-Engine 全量预热覆盖；若扩展至 `MAX_NUM_SEQS=24..32`，需同步校准 Direct QSA/MoE 桶与 HBM KV 预算 | 需配合长文并发压力矩阵回归 |
 
 ---
 
 ## 4. 失败/撤回候选何时值得重测
 
-汇总 Phase 1–11 全部经实机 A/B 否决的方案，避免后续重复踩坑（仅当**重启条件**满足时才值得重新实验）：
+汇总 Phase 1–12 全部经实机 A/B 否决的方案，避免后续重复踩坑（仅当**重启条件**满足时才值得重新实验）：
 
 | 历史失败/撤回路径 | 实测否决原因 | 重启条件 |
 |---|---|---|
+| **Direct `MTP_TOKENS=3` & `VLLM_QWEN4_SUFFIX_DRAFT=1`（Ph12）** | Direct 3-Engine 下 `BS=1..12` Greedy + Non-Greedy 20 项实机 A/B 中 `MTP=2` 在 **19/20 项领先 `+6.5%~+17.4%`**；内置 1L MTP 已覆盖高重复场景，16-gram 后缀草稿未带来净收益 | 仅当模型具备 2+ 层原生 MTP 权重或特定超长精确复制任务时重测 |
+| **Direct `direct_moe_plan256_fast.c` 纯 `s_i32_st_g` 写 SRAM（Ph12 W2A）** | 标量写 SRAM 在实机微基准反慢 **`3.7×`**（`45 → 168 µs`）；改用 8 路预取入 SLM + 12 KiB VLM 256B 向量刷写后 100% bit-exact 提速 `1.10–1.12×` | 永久放弃标量写穿 SRAM |
+| **Direct 下沿用 Synapse 时代 `VLLM_HPU_PREFILL_SCHEDULE_INTERVAL=48`（Ph12 Post）** | Direct 8K chunk 仅 `~350 ms`（快于旧 Synapse 2×+），`IV=48` 导致第 2 路并发每 chunk 干等 48 步 Decode，`C=2` 观测 Prefill 跌至 `13K`；经四档 Pareto 扫描重标定为 `4` 后全档位最优 | 仅当单流延迟优先级远高于并发吞吐时按需覆盖为 `8–16` |
 | **HyperConnection `rms_norm_fast`（`VLLM_QWEN4_HC_FAST_NORM`, Ph11）** | 孤立 norm 微基准省 `-17.5 ms`，但因 `rms_norm_fast` 仅受 1D 权重需外乘 `w_p1_bf16`，在完整 `combine_and_mix`（返回 `x_grp`）与 `Qwen4DecoderLayer` 编译图内破坏 Synapse SRAM 融合，反慢 **`+33.3 ms`（模块）/ `+48 ms/chunk`（全模型）** | 仅当 `rms_norm_fast` 原生支持多流 2D 权重且可与残差加融合时重测 |
 | **自定义 TPC `vllm_moe_pigeonhole_map.c` & 2-Pass MoE 静态主池（Ph11）** | 真实权重路由极端幂律（`ovf256` 中位数 `87.3%`）；TPC 路由核孤立虽快（`0.184 ms`），放进完整 MoE 图仅省 `-0.003 ms`（Synapse 已将路由藏在 MME/DMA 流水线下） | 仅当硬件支持无拷贝 grouped GEMM 时重测 |
 | **QSA Indexer FP8 `fp8_gemm_v2` 打分 & Query 聚类重排 & FP8 Regime-1 扩 32K（Ph11）** | FP8 打分 `2.181 ms` 比 BF16 `1.013 ms` **慢 `2.15×`** 且召回跌至 `96.15%`；Query 聚类破坏局部性使 `|U|` 反增 `+11%~+57%`；FP8 R1 @ 32K `238.1 ms` 慢于 Tile-Union `192.9 ms` | 不建议重测 |
