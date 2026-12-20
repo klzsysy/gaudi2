@@ -1,28 +1,49 @@
-# Intel Gaudi2 LLM 推理适配知识库（vLLM / Qwen 系列）
+# Intel Gaudi2 LLM 推理优化知识库（vLLM / Qwen 系列）
 
-更新于 2026-12-17（Asia/Shanghai）。本目录记录面向 **Intel Gaudi2（HL-225，96 GiB HBM2E、修复后 96 GiB Host RAM、PCIe Gen4 x16、企业级 NVMe、Habana 1.24.2、PyTorch 2.13、eager `PT_HPU_LAZY_MODE=0`）** 的大语言模型推理引擎选型调查、Qwen 全系列支持审计、原生 `Qwen4-35B-A3B` 全栈适配、**Embedded Direct 三引擎优化**以及实机基准与容器化发布记录。
+面向单卡 **Intel Gaudi2 HL-225（96 GiB HBM2E、48 MiB SRAM、96 GiB Host RAM、Habana 1.24.2、PyTorch 2.13、eager `PT_HPU_LAZY_MODE=0`）** 的 vLLM 推理引擎选型、大模型适配方法、底层性能优化手册与实测基准档案。
 
-底层硬件实测边界见 [gaudi2-hardware.md](../gaudi2-hardware.md)；过往在 Qwen3.5（GDN + MTP）、Qwen3-VL（MRoPE + DeepStack）及 29 枚 Gaudi2 TPC-C 内核上沉淀的通用工程铁律见 [comfyui-hpu/README.md](../comfyui-hpu/README.md)。
-
----
-
-## 文档索引
-
-| 文档 | 核心内容 | 状态 |
-|---|---|---|
-| [⭐ 当前状态、优化里程碑与调查交付记录](PROGRESS.md) | 线上 Card 1 `:8000` 容器化运行状态（`vllm-gaudi` `klzsysy/vllm-gaudi:gaudi2-1.24.2-qwen4`）、Phase 1–12 演进总表、验收与镜像指纹及后续方向 | 已验收提交并容器上线（`vllm-gaudi@2142258` / Docker `9f579b03d639`） |
-| [🚀 Phase 12+ 对比 GaudiInfer 根因解剖与全面超越方案](PHASE12_DIRECT_SURPASS_PLAN.md) | 同机双卡实测 `vllm-gaudi` vs `GaudiInfer@9bc3e7f` 逐子阶段毫秒对账、6 大超越突破口、**Stage 0 → Stage 1–3 嵌入式 Direct 三引擎（`5×EDMA \|\| 2×MME \|\| 24×TPC` + 48 MiB SRAM + 2 MiB THP PLE + Async Pipelined Direct）** 与 **§10 Post-Direct 收口**（纯内置官方 1L MTP `K=2`） | 全部完成验收并上线（2026-12-17，`vllm-gaudi@2142258`） |
-| [Qwen4-35B-A3B 实机优化基准与验收记录](BENCHMARKS.md) | 单卡 Gaudi2 HL-225 Phase 1–12 全套实机指标（§1–§19）：稳态 Greedy **`BS=1 260.4 / BS=4 556.0 / BS=8 719.8 / BS=12 787.8 tok/s`**（纯 Decode **`838 tok/s`**，3.2× `GaudiInfer`）；多样 Non-Greedy **`BS=1 212–241 / BS=12 699–758 tok/s`**；`32K–512K` Prefill **`22.5K–23.6K tok/s`**；Post-Direct `INTERVAL=4` + `1M (10 GiB)` 影子池回收后 `C=2 32K–524K` Prefill **`21.1K–22.2K tok/s`**、Decode **`278.3 → 108.3 tok/s`**（`C=2 524K TTFT2 -29.4 s`, 0 Synapse 回退）、`C=4 64K` **`20.4K / 153.2 tok/s`**；`54/54` GDN 数值、356K 3-NIAH 100%、`214/214` 单测与容器实机验证全绿 | 已验收提交（`vllm-gaudi@2142258` / Docker `9f579b03d639`） |
-| [⭐ Gaudi2 vLLM / 混合 MoE 优化工程手册](OPTIMIZATION_PLAYBOOK.md) | **Phase 1–12 可复用适配与极限调优工程手册**：**64 枚 0-LUT Direct 核 + 27 枚 Stage 0 TPC-C 核**（单文件代理构建）、48 MiB SRAM 零同步双缓冲异步流水线、2 MiB THP Host PMMU PLE、SCAL `ARCFARM_0` 分片与 SM2 4-slot Monitor 铁律、Dynamo `PyCodeObject` 隔离、`1M` 虚拟映射 FP8 影子池实时回收、`INTERVAL=4` 并发调度、实机淘汰路径与全量环境变量速查 | 持续维护（2026-12-17） |
-| [Phase 11 Prefill 算力审计与 500K 优化计划](PHASE11_PREFILL_PLAN.md) | Phase 10 Prefill 下滑 4 大代码根因复盘、单卡 HL-225 逐模块 Roofline MFU 审计（`9.3%–14.4%`）及 W0–W3 分批优化与实测记录 | 已完成验收（2026-12-13） |
-| [Qwen4-35B-A3B Gaudi2 适配计划](QWEN4_35B_A3B_ADAPTATION_PLAN.md) | `Qwen/Qwen4-35B-A3B` 精确参数/带宽 Roofline 建模、8 大源码陷阱审计与双轨落地路线 | Phase 1–8 全部完成（2026-12-08） |
-| [推理框架选型与 Qwen 支持调查](FRAMEWORK_EVALUATION.md) | `vLLM (vllm-gaudi)` vs `SGLang` 实证对比、Habana `1.24.2 / 1.24.3` 与 `vllm-gaudi` 版本边界、Qwen 全系列支持审计 | 已完成（2026-12-05） |
-| [容器发布与验收工作流 Skill](../.agents/skills/vllm-gaudi-release/SKILL.md) | `vllm-gaudi` 人工验收后发布闭环：`make build verify`（三标签含 `-qwen4`）→ 推内部暂存仓 → 服务器停旧拉新实机容器验证 → 推 Docker Hub → 提交推送并洁净同步服务器目录 | 现行标准流程（2026-12-17） |
+当前线上服务（`http://<VLLM_HOST>:8000`，Card 1 `module_id=6`）运行容器化已验收版本 **`vllm-gaudi@2142258`**（镜像 `docker.io/klzsysy/vllm-gaudi:gaudi2-1.24.2-qwen4` / ID `9f579b03d639`，零 `vllm` fork，详见 [PROGRESS.md](PROGRESS.md)）。底层硬件实测边界见 [gaudi2-hardware.md](../gaudi2-hardware.md)，通用 BMON 校准与交付流程见 [comfyui-hpu/optimization/MEASUREMENT.md](../comfyui-hpu/optimization/MEASUREMENT.md)。
 
 ---
 
-## 当前架构与选型结论速查
+## 核心基准速查（`Qwen4-35B-A3B` 单卡 HL-225 最新已验收热态）
 
-- **推理底座（零 `vllm` fork）**：基于纯净上游 **`vLLM v0.33.0.dev0`（`937ab3837e`）** + 维护分支 **[`klzsysy/vllm-gaudi`](https://github.com/klzsysy/vllm-gaudi)**（基于上游 `90f4499`，最新已验收 `2142258`），通过标准 `entry_points` 插件注入运行在 **Habana `1.24.2` + PyTorch `2.13.0`**（注：上游 `v0.30.0` 是官方最后声明支持 Gaudi2 的版本，本分支将 `v0.33.0` 能力完整向下兼容并持续维护于 Gaudi2）。
-- **加速架构（双层可一键回退）**：默认启用 **Embedded Direct 三引擎（`5×EDMA || 2×MME || 24×TPC` + 48 MiB SRAM + 64 枚 0-LUT Direct 核 + 2 MiB THP Host PMMU PLE + Async Pipelined Greedy/Non-Greedy Direct Decode + 40L Streaming Direct Prefill）**；设 `VLLM_QWEN4_DIRECT_ENGINE=0` 可一键无损回退至 **27 核 Stage 0 TPC-C**，设 `VLLM_QWEN4_DISABLE_TPC=1` 可回退至编译态 PyTorch。
-- **线上部署与镜像分发**：线上 `:8000` 运行容器 `vllm-gaudi`（`docker.io/klzsysy/vllm-gaudi:gaudi2-1.24.2-qwen4`，同步 `:gaudi2-1.24.2` 与 `:latest`，ID `9f579b03d639`，`6.77 GB`，`linux/amd64`）；本地提供 `Makefile` 一键构建、离线自检与分阶段推送（`make build verify` / `make push-staging` / `make push-public`），服务器源码目录 `<SERVER_HOME>/vllm-hpu/vllm-gaudi` 与 `origin/main` 保持洁净同步。
+| 场景 / 维度 | 规格 | 优化前基线 | 当前已验收 (`2142258` / Direct 三引擎) | 关键亮点 | 详细数据 |
+|---|---|---:|---:|---|---|
+| **稳态 Greedy Decode** | `BS=1 / 4 / 8 / 12`（512 tok, 1L MTP `K=2`） | `1.78 tok/s` (Ph1 Eager) | **`260.4 / 556.0 / 719.8 / 787.8 tok/s`**（纯 Decode **`838 tok/s`**） | `BS=1` 反超 `GaudiInfer` `+8.5–14%`，`BS=12` 达 **`3.2× GaudiInfer`**，Host 提交 `0.13–0.31 ms` (`sync=0`) | [BENCHMARKS](BENCHMARKS.md) |
+| **多样 Non-Greedy Decode** | `BS=1 / 4 / 8 / 12` (`t=0.7, k=20, p=0.95`) | `134.4` (Ph9 `BS=1`) | **`211.6–240.6 / 486.9–512.1 / 675.1 / 699.1–757.8 tok/s`** | `direct_topkp_reject` 零同步入链追平 Greedy | [BENCHMARKS](BENCHMARKS.md) |
+| **单路长文 Prefill** | `C=1 · 4K / 32K / 64K / 128K / 256K / 512K` | `1.9K–4.1K` (Ph2–6) / `9.0K` (Ph11 `512K`) | **`15.3K / 22.9K / 23.4K / 23.6K / 23.3K / 22.6K tok/s`** | 领先 Stage 0 **`+45–50%`**，`512K` TTFT `58.3 → 22.6 s` | [BENCHMARKS](BENCHMARKS.md) |
+| **并发长文混排** | `C=2 · 32K / 64K / 131K / 262K / 524K` (`out=2048`) | `8.1K–15.2K` / `524K` Synapse 回退 | Prefill **`21.1K–22.2K tok/s`** · Decode **`278.3 → 108.3 tok/s`** | `INTERVAL=4` + `1M` 影子池实时回收，`524K TTFT2 -29.4 s`，0 回退 | [BENCHMARKS](BENCHMARKS.md) |
+| **四路长文混排** | `C=4 · 64K` (`out=512`) | `8.1K` / `TPOT 12.5 ms` (Ph11) | Prefill **`20.4K tok/s`** · Decode **`153.2 tok/s`** | 单 chunk `maxGap = 385 ms`，`not warmed-up = 0` | [BENCHMARKS](BENCHMARKS.md) |
+| **1M 上下文与质量回归** | `max_model_len=1,048,576`, `MAX_NUM_SEQS=12` | BF16 64K 仅 `502K` KV | 无损 BF16 主 KV **`1,417,857` (`1.35× 1M`)** + `10 GiB` 影子池 | `54/54` GDN 数值、356K 3-NIAH `9/9` & 535K NIAH `100%`、`214/214` 单测全绿 | [BENCHMARKS](BENCHMARKS.md) |
+
+---
+
+## 文档导航（按用途快速查询）
+
+### 1. 状态、环境与适配方法
+| 文档 | 核心内容 |
+|---|---|
+| [当前状态、里程碑与淘汰清单](PROGRESS.md) | 线上容器部署状态、Phase 1–12 演进总表、剩余高杠杆方向（DP=2/1P1D/Host 前缀缓存）与全量实测淘汰路径重测条件 |
+| [环境、构建、容器运维与环境变量](ENVIRONMENT.md) | 服务器/双卡约束、离线 Safe FP8 转换、TPC/Direct 构建、容器 `Makefile` 与热启预热、验证复现命令及全量环境变量速查 |
+| [框架选型、Qwen 覆盖与新模型适配](ADAPTATION.md) | `vLLM (vllm-gaudi)` vs `SGLang` 选型实证、Habana `1.24.2` 版本边界、新模型 Roofline/显存建模方法论与 8 大源码适配陷阱 |
+| [Qwen4-35B-A3B 实机基准档案](BENCHMARKS.md) | 现行 SOTA 全维度基准、Phase 1–12 单表演进账本、Prefill Roofline MFU 审计、`vllm-gaudi` vs `GaudiInfer` 解剖与关键标定表 |
+
+### 2. Gaudi2 LLM 可复用优化工程手册（`optimization/`）
+| 文档 | 核心内容 |
+|---|---|
+| [TPC-C 内核与 Direct 三引擎手册](optimization/KERNEL_AND_DIRECT.md) | 单文件代理 27 核 TPC-C 构建与总表、TPC-C 硅级铁律（0-LUT VLM / SQZ 1D 流 / SWAR / `SW_LINEAR` 陷阱 / VRF 与 L0D 冲突）、Embedded Direct 三引擎（`5×EDMA \|\| 2×MME \|\| 24×TPC`、48 MiB SRAM、SCAL `ARCFARM_0`/SM2、GDN `FENCE` 竞态、2 MiB THP PMMU） |
+| [稀疏 MoE 路由与 Gaudi2 Safe FP8](optimization/MOE_AND_FP8.md) | Gaudi2 Safe FP8 (`≤224/0x76`)、Selective vs All-Main FP8、`[1]` 标量 vs `[N]` 逐通道 scale 反直觉规律、256E MoE 极端幂律现实与全 `T` 多段自适应路由 |
+| [1M 长上下文与内置 MTP 投机解码](optimization/LONG_CONTEXT_AND_MTP.md) | 1M 显存算术与三大显存税、PLE 三态演进（CPU→HBM→2 MiB THP）、GDN FP32 与 `tc=128` 加速、QSA 索引器/`tilemax (128/768)` 标定/`1M` 虚拟 FP8 影子池实时回收、内置 1L MTP `K=2` 与零同步 Non-Greedy 采样 |
+| [编译图治理、高并发调度与排错手册](optimization/RUNTIME_AND_SCHEDULING.md) | 7 级 LLM 优化杠杆排序、`SB=1` vs Super-Block、`PyCodeObject` 防 `recompile_limit=8`、页缓存 `fadvise` 防 Recipe 驱逐、混合模型并发调度五板斧、致命 Bug 秒级定位表与压测口径陷阱 |
+
+### 3. 发布与交付规范
+- **验收后容器发布闭环**：[vllm-gaudi-release Skill](../.agents/skills/vllm-gaudi-release/SKILL.md)（`make build verify` → 内部暂存仓 → 实机容器验证 → Docker Hub → 提交推送并洁净同步服务端目录）。
+
+---
+
+## 资产目录与仓库边界
+
+- `probes/`：26 个可复现离线剖析、微基准、硅级验证、Tile-Max/INTERVAL 标定与端到端评估脚本（清单见 [BENCHMARKS.md](BENCHMARKS.md#5-可复现探针脚本索引probes)）。
+- **仓库分工**：所有选型审计、优化经验手册、淘汰路径、基准数据与探针脚本归本仓库；产品代码、TPC/Direct 源码、构建脚本与单元测试归 [`klzsysy/vllm-gaudi`](https://github.com/klzsysy/vllm-gaudi)（零 `vllm` fork）。
+- **隐私与部署边界**：私有内网 IP、SSH 目标、内部镜像仓凭证与绝对 `<SERVER_HOME>` 路径统一保存在本地 `.gitignore` 忽略的 `comfyui-hpu/deployment/gaudi.env`（模板见 [gaudi.env.example](../comfyui-hpu/deployment/gaudi.env.example)），严禁写入受跟踪文件。

@@ -15,7 +15,7 @@
 | [comfyui-hpu/README.md](comfyui-hpu/README.md) | **ComfyUI Gaudi2 优化知识库总入口**（最新全量性能速查表与按专题导航） |
 | [comfyui-hpu/PROGRESS.md](comfyui-hpu/PROGRESS.md) | 当前线上已验收状态、全历史优化里程碑总表、剩余机会与失败候选重测条件 |
 | [comfyui-hpu/ENVIRONMENT.md](comfyui-hpu/ENVIRONMENT.md) | 服务器目录约束、`init-hpu.sh`/`start-hpu.sh` 运维、模型存储清单与复现命令 |
-| [vllm-hpu/README.md](vllm-hpu/README.md) | **Gaudi2 LLM 推理（vLLM / Qwen 系列）知识库入口**（含 [当前线上状态](vllm-hpu/PROGRESS.md)、[Phase 12 Direct 三引擎方案](vllm-hpu/PHASE12_DIRECT_SURPASS_PLAN.md)、**[vLLM 优化工程手册](vllm-hpu/OPTIMIZATION_PLAYBOOK.md)** 与 [实机优化基准](vllm-hpu/BENCHMARKS.md)） |
+| [vllm-hpu/README.md](vllm-hpu/README.md) | **Gaudi2 LLM 推理（vLLM / Qwen 系列）知识库总入口**（含 [当前状态与淘汰清单](vllm-hpu/PROGRESS.md)、[环境与运维](vllm-hpu/ENVIRONMENT.md)、[框架选型与适配方法](vllm-hpu/ADAPTATION.md)、[实机基准档案](vllm-hpu/BENCHMARKS.md) 与 `optimization/` 专题手册） |
 | [gaudi2-hardware.md](gaudi2-hardware.md) | Gaudi2 HL-225 实测硬件边界（MME/TPC/HBM/SRAM/VLM、FP8 范围、原生 INT8 MME 阴性结论） |
 | [Qwen-Image-2.1-Turbo/README.md](Qwen-Image-2.1-Turbo/README.md) | 独立 Diffusers 流程在 Gaudi2 上运行 `Qwen-Image-2.1-Turbo` 的实数域 RoPE 补丁与指南 |
 | [AGENTS.md](AGENTS.md) | 优化交付流程（暂存 → 部署验证 → 人工验收 → 提交）与仓库/服务器操作边界；`vllm-gaudi` 验收后容器发布闭环见 [vllm-gaudi-release Skill](.agents/skills/vllm-gaudi-release/SKILL.md) |
@@ -28,7 +28,7 @@
 
 - **底层工程与测量方法**
   - [Gaudi2 TPC-C / Synapse RMW / 编译工程手册](comfyui-hpu/optimization/GAUDI2_KERNEL_PLAYBOOK.md)：ComfyUI 29 枚生产 TPC-C 核总表、0-LUT 解锁 80 KiB VLM、Synapse 16 MiB 单 `rmw_s` 铁律、避免破坏 MME↔TPC SRAM 捆绑原则及外部参考源码快照。
-  - [Gaudi2 vLLM / 混合 MoE 优化工程手册](vllm-hpu/OPTIMIZATION_PLAYBOOK.md)：**Embedded Direct 三引擎（64 枚 0-LUT Direct 核）+ 27 枚 Stage 0 TPC-C 核**（与 ComfyUI 29 核合计 **120 枚 Gaudi2 定制核**）、48 MiB SRAM 零同步异步流水线、2 MiB THP Host PMMU PLE、`10 GiB (1M)` 虚拟映射 FP8 KV 影子池与 Decode-only 实时回收、`INTERVAL=4` 并发调度与容器化发布经验。
+  - **Gaudi2 vLLM / 混合 MoE 优化手册**（[TPC-C 与 Direct 三引擎](vllm-hpu/optimization/KERNEL_AND_DIRECT.md) · [MoE 路由与 Safe FP8](vllm-hpu/optimization/MOE_AND_FP8.md) · [1M 长上下文与 MTP](vllm-hpu/optimization/LONG_CONTEXT_AND_MTP.md) · [编译治理、高并发调度与排错](vllm-hpu/optimization/RUNTIME_AND_SCHEDULING.md)）：**Embedded Direct 三引擎（64 枚 0-LUT Direct 核）+ 27 枚 Stage 0 TPC-C 核**（与 ComfyUI 29 核合计 **120 枚 Gaudi2 定制核**）、48 MiB SRAM 零同步异步流水线、2 MiB THP Host PMMU PLE、`10 GiB (1M)` 虚拟映射 FP8 KV 影子池与 Decode-only 实时回收、`INTERVAL=4` 并发调度与容器化发布经验。
   - [性能测量、硬件校准与交付规范](comfyui-hpu/optimization/MEASUREMENT.md)：AXI 返回 beat BMON 字节校准公式、`hl-smi utilization.aip` 功率公式、四维效率口径与 12 类测量陷阱。
   - [运行时与故障定位手册](comfyui-hpu/optimization/RUNTIME.md)：Eager/Lazy/HPUGraph 边界，以及 RMW 异步 UAF NaN、`SIGPIPE`、55s 动态容量冷编译、ComfyUI-Manager `uv.toml` 防护等故障根因速查。
 - **分模型优化数据与淘汰路径**

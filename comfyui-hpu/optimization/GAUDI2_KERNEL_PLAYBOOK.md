@@ -75,7 +75,7 @@
 6. **ABI 与构建规范**：
    - C++ 扩展必须链接 eager 的 `libhabana_pytorch2_plugin.so`（误链 lazy 插件会重复注册），遵循 `hpu_custom_op_pt2.h`、`custom_op` 命名空间与 fake/meta shape inference。
    - 接在 HPU `Conv2d` 后的自定义 TPC 核，Python 包装器需通过零拷贝 3D 视图 `reshape(b, c, h*w).view(b, c, h, w)` 剥离 4D `WHCN` 内部布局元数据，否则编译报错。
-   - **跨项目新增 TPC-C 经验（vLLM 19 核套件）**：`PT_HPU_RECIPE_CACHE_CONFIG` 持久化缓存需用单文件 `dlopen` 代理 `.so` + FNV-1a `GetLibVersion()`；慎用 `v_i32_st_tnsr_sqz`（存在跨迭代 FIFO 偏移与流水线冒险，推荐 24 核分片 + 1 周期 SLM 指针 + 8 路展开 `s_i32_ld_g`）；`torch.cumsum(int32)` 默认升 `int64` 须显式 `dtype=torch.int32` 并在 bridge 校验；详见 [vllm-hpu/OPTIMIZATION_PLAYBOOK.md](../../vllm-hpu/OPTIMIZATION_PLAYBOOK.md)。
+   - **跨项目新增 TPC-C 与 Direct 经验（vLLM 27 核 Stage 0 + 64 核 Direct 套件）**：`PT_HPU_RECIPE_CACHE_CONFIG` 持久化缓存需用单文件 `dlopen` 代理 `.so` + FNV-1a `GetLibVersion()`；慎用 `v_i32_st_tnsr_sqz`（存在跨迭代 FIFO 偏移与 RAW 冒险，改用 24 核分片 + SLM 或 1D 连续流 + 2 阶段同步拆核）；`torch.cumsum(int32)` 默认升 `int64` 须显式 `dtype=torch.int32`；避开 `SW_LINEAR` 34 周期转换宏与标量写穿 SRAM；详见 [vllm-hpu/optimization/KERNEL_AND_DIRECT.md](../../vllm-hpu/optimization/KERNEL_AND_DIRECT.md)。
 
 ---
 
