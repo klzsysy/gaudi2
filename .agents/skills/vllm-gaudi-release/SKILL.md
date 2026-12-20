@@ -51,12 +51,13 @@ On the Gaudi2 server, stop any running vLLM service (both Docker container and b
 ```bash
 ssh "${GAUDI_SSH_TARGET}" '
   set -euo pipefail
+  docker stop -t 30 vllm-gaudi 2>/dev/null || true
   docker rm -f vllm-gaudi 2>/dev/null || true
   ~/vllm-hpu/qwen4.sh stop 2>/dev/null || true
 '
 ```
 
-Login on the server if needed (via stdin), pull `${INTERNAL_DOCKER_REPO}:${TAG}` (and tag `:gaudi2-1.24.2-qwen4` / `:latest` / `docker.io/klzsysy/vllm-gaudi:${TAG}` locally), and launch the container on Card 1 (`HABANA_VISIBLE_MODULES=6`) mounting the FP8 model and persistent cache (`~/.cache/vllm-gaudi-qwen4:/cache/vllm-gaudi-qwen4`):
+Login on the server if needed (via stdin), pull `${INTERNAL_DOCKER_REPO}:${TAG}` (and tag `:gaudi2-1.24.2-qwen4` / `:latest` / `docker.io/klzsysy/vllm-gaudi:${TAG}` locally), and launch the container on Card 1 (`HABANA_VISIBLE_MODULES=6`) mounting the FP8 model and persistent cache (`~/.cache/vllm-gaudi-qwen4:/cache/vllm-gaudi-qwen4`). Use `--shm-size=16g` (not `--ipc=host`) so `root`-owned `/dev/shm/mem_usage_accel*` files never leak into host `/dev/shm` and break `hl-smi` memory reporting for non-root host HPU services (such as ComfyUI-Gaudi under Linux `fs.protected_regular=2`):
 
 ```bash
 ssh "${GAUDI_SSH_TARGET}" "
@@ -68,7 +69,7 @@ ssh "${GAUDI_SSH_TARGET}" "
   docker run -d --name vllm-gaudi --restart unless-stopped \
     --device=/dev/accel:/dev/accel \
     --device=/dev/infiniband:/dev/infiniband \
-    --ipc=host --cap-add=SYS_NICE --ulimit memlock=-1:-1 \
+    --shm-size=16g --cap-add=SYS_NICE --ulimit memlock=-1:-1 \
     -p 0.0.0.0:8000:8000 \
     -e HABANA_VISIBLE_MODULES=6 \
     -e MODEL_PATH=/models/local \
