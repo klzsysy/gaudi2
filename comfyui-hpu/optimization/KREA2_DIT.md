@@ -185,3 +185,28 @@ Gaudi2 Ridge Point 为 `865 TF/s ÷ 2.45 TB/s = 353 FLOP/Byte`。禁止制造无
   - **四项回归烟雾（均 HTTP 200 合法 PNG）**：`krea2_turbo_fp8_scaled` `exec = 8.789 s`、`redcraft23_int8` `exec = 31.072 s`、`qwen21_fp8_pe_mtp` `exec = 76.897 s`、`moss_sft_bf16`（4 步）`exec = 61.041 s`。新鲜 `logs/hpu.log` **0 条错误 / `recompile_limit` / `batch_as_strided` / `NaN`**。
 
 > Phase 3 已于 2026-12-20 通过人工验收并提交（`ComfyUI-Gaudi` **`fdcb24fb5ed4970fb41d4b9871a2dc3ea90c824c`**，未推送）。
+
+### 4.6 Phase 4：4 枚定制 Gaudi2 TPC-C 内核 + 跨块残差链（已验收提交）
+
+- **状态**：`accepted_committed`（基线 `fdcb24fb` → **`b0f042ad8ee2d563bb6bd9333f2b5686d7a551d6`**，已于 2026-12-20 通过 5 组 P0 vs P4 多分辨率人工目视检查与原生 25 步 MOSS SFT 复验并提交，未推送；完整证据见 [krea2-fp8-phase4-2026-12-20.json](../evidence/krea2-fp8-phase4-2026-12-20.json)）。
+- **核心架构与迭代**：
+  - **`krea2_res_adaln_quant.c`**（48 KiB 0-LUT 自动 80 KiB VLM，`st_l_v=9, ld_l_v=10`）：融合可选跨块延迟残差 `x + res*gate`、FP32 累积 RMSNorm、零中心 AdaLN `(1+mod)*(1+norm)+shift` 与逐行动态 FP8 量化；`model.py` 跨块传递 `deferred_res`，遇非 TPC 块及循环尾部自动 `flush_deferred_residual`。
+  - **`krea2_gqa_qk_rope_fp8.c`**（**0 B VLM / 0 VRF spill**，`lookup=12`）：从初版头优先 0-LUT（`1.065/1.841 ms`）重构为行优先（每行加载 `pe_cs[r]` 1 次供全部 48Q+12K 共享）+ 硬件 LUT `rsqrt_f32` + 行映射 `TensorAccessPattern`（`kh_out` 在 `k_pad > L` 时设 `allRequired=1`），降至 **`0.741/1.217 ms`**（`-30.4%/-33.9%`，边缘 `rrmse <= 1.3e-5, pad_max=0`）。
+  - **`krea2_gqa_v_quant_fp8.c`**（**0 B VLM / 0 VRF spill**，`lookup=0`）：`_V_QUANT_CHUNKS=8`（`L=8658` `0.264→0.220 ms`），256-pad + 逐 KV 头 FP8 量化并直接按成对 256 行 `all_lanes` 布局写入，与 `cast_to_fp8_v2 + _permute_v_all_lanes` **100% 逐位一致**（`max_u8_diff=0`）。
+  - **`krea2_hnd_gate_quant_fp8.c`**（15 KiB 小 VLM `row0_vlm[48]+eff_vlm[12]` + 3 槽 `0x3c00..0x3e00`，`lookup=18`）：从初版 18 KiB 0-LUT FP32 sigmoid（`0.934/1.319 ms`）升级为硬件 `tanh_bf16`（`sigmoid(x)=0.5*(1+tanh(0.5*x))`）+ SLM `vs_slm[48]` + 8 行向量化 `eff_vlm` 除法（`head_scales`/`sum_in` 保 `allRequired=1` 维持 `attn.wo` SRAM 捆绑），`has_sum=1` 降至 **`0.515/0.729 ms`**（快于 `PT_compile` `18.5%/25.2%`），极端门控 `rrmse=0.0170–0.0194, cos=0.99991, scale_max_rel=0.56%`。
+  - **淘汰移除 `krea2_expmax_f32_fp8.c`**：实模消融 `A5`（将 `b=0/26` 切至 FP32-score RMW SRAM）因 0-VLM 双遍读且 `tile` 减半（`768→408` / `480→240`），反慢 `+32.1 ms/step`（1MP）/ `+93.7 ms/step`（2MP），已从仓库与构建彻底删除，并回退 `hpu_attention.py`。
+  - **实模编译块内逐核丢弃消融**（Card 0 1MP / Card 1 2MP）：`keep_all = 278.92 / 587.20 ms`、`drop_ra = +20.89 / +28.51 ms`、`drop_hg = +2.67 / +3.75 ms`、`drop_qk = +4.36 / +0.01 ms`（`drop_qk_hg = +5.83 / +7.87 ms`）、`drop_vq = +2.01 / -2.31 ms`、`drop_all = +28.20 / +39.76 ms`。
+  - **保留 PyTorch 融合**：SwiGLU + `cast_to_fp8_v2` 继续由 Synapse 与 MLP GEMM 捆绑在片上 SRAM（`0.000 ms excl`）；去掉非 `malloc_graph_recording()` 下的冗余 `combined.copy_()`。7 个 Phase 4 编译区域 `torch._dynamo.explain` 均 `graph_break_count == 0`；TPC 算子库总计 **33 核**。
+- **Card 0 正式基准结果**（`HABANA_VISIBLE_MODULES=7`，1 冷 + 5 热，全 `nan=0, inf=0`）：
+  | 分辨率 | `L` | P3 热态 | **P4 热态（s/it）** | 加速（vs P3 / P0） | 单步 `ms`（TF/s） | `mme_active` | `tpc_excl` | `recipes` | BMON 32 端口总流量（写） | `PSNR` vs 基线 |
+  |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+  | **1MP 9:16** (`768×1368`) | `4,932` | `2.602 s` | **`2.356 s` (`0.294 s/it`)** | **`1.10×` / `19.17×`** | **`280.56` (`487.01`)** | **`82.92%`** | `43.17 ms` (`-41%`) | **`207`** | `297.65 GB` (`77.50 GB`, `-69%` vs P2) | **`26.961 dB`** (`+1.04 dB`) |
+  | **2MP 3:4** (`1224×1632`) | `8,658` | `5.230 s` | **`4.811 s` (`0.601 s/it`)** | **`1.09×` / `11.47×`** | **`588.91` (`444.99`)** | **`87.92%`** | `59.42 ms` (`-49.5%`) | **`415`** | `750.84 GB` (`189.86 GB`, `-27%` vs P3) | **`21.618 dB`** (`+0.30 dB`) |
+  | **2MP 9:16** (`1088×1928`) | `9,032` | `5.508 s` | **`5.090 s` (`0.636 s/it`)** | **`1.08×` / `1.73× vs P2`** | **`622.85` (`442.65`)** | — | — | — | — | — |
+  | **3MP 9:16** (`1328×2368`) | `13,088` | `9.234 s` | **`8.637 s` (`1.080 s/it`)** | **`1.07×` / `1.94× vs P2`** | **`1067.63` (`408.43`)** | **`87.95%`** | `110.44 ms` (`-41%`) | **`726`** | — | — |
+  - 1MP `step0 vs P2`: `rrmse=2.5766%, cos=0.999652`（优于 P3 `3.1877%`）；2MP `step0 vs P2`: `rrmse=2.8884%, cos=0.999541`；`prompt_len_test`（`128/384/512/804`）全 finite；`phase4_1mp/2mp/3mp.png` 目视锐利无伪影。
+  - **自动化回归**：`build_qwen35_tpc.py --check` PASS、`scripts.gaudi.smoke` PASS、双卡 25 个 HPU 测试文件 **`641 passed, 0 failed`**（含 `hpu_krea2_fp8_test.py` **55 项**全过）。
+- **线上 `8189` 端到端与回归验证**（备份 `deploy-backups/pre-krea2-phase4-20261220`）：
+  - **1MP 9:16**：冷启 `exec = 22.536 s`（`wall = 22.994 s`）；3×热态中位 **`exec = 2.925 s`（`wall = 3.036 s`，较线上基线 `45.43 s` 提速 `15.53×`，较 P3 `3.163 s` 再省 `-238 ms`）**；`/free` 重载 A/A **`MAE = 0.0, max_abs = 0.0, PSNR = inf, prompt_text_match = True`**。
+  - **2MP 3:4 / 2MP 9:16 / 3MP 9:16**：热态 **`exec = 5.849 s`（`9.80×` vs `57.31 s`）** / **`5.985 s`（`1.79×` vs 用户 `10.71 s`）** / **`9.996 s`（破 10 秒！`1.89×` vs 用户 `18.94 s`）**。
+  - **四项回归（全 HTTP 200 合法 PNG）**：`krea2_turbo_fp8_scaled` `9.004 s`、`redcraft23_int8` `30.649 s`、`qwen21_fp8_pe_mtp` `78.704 s`、`moss_sft_bf16`（4 步）`32.148 s`。新鲜 `logs/hpu.log` **`LOG_CLEAN`**。

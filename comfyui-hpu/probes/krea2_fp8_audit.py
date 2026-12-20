@@ -74,16 +74,25 @@ def apply_mode_env(mode: str):
         os.environ["COMFY_HPU_DISABLE_KREA2_OPT"] = "0"
         os.environ["COMFY_HPU_KREA2_STRICT_FP_MM"] = "0"
         os.environ["COMFY_HPU_KREA2_DISABLE_RMW_ATTN"] = "1"
+        os.environ["COMFY_HPU_KREA2_DISABLE_TPC_KERNELS"] = "1"
         os.environ.pop("COMFY_HPU_KREA2_PHASE1_ONLY", None)
     elif mode == "phase3":
         os.environ["COMFY_HPU_DISABLE_KREA2_OPT"] = "0"
         os.environ["COMFY_HPU_KREA2_STRICT_FP_MM"] = "0"
         os.environ["COMFY_HPU_KREA2_DISABLE_RMW_ATTN"] = "0"
+        os.environ["COMFY_HPU_KREA2_DISABLE_TPC_KERNELS"] = "1"
+        os.environ.pop("COMFY_HPU_KREA2_PHASE1_ONLY", None)
+    elif mode == "phase4":
+        os.environ["COMFY_HPU_DISABLE_KREA2_OPT"] = "0"
+        os.environ["COMFY_HPU_KREA2_STRICT_FP_MM"] = "0"
+        os.environ["COMFY_HPU_KREA2_DISABLE_RMW_ATTN"] = "0"
+        os.environ["COMFY_HPU_KREA2_DISABLE_TPC_KERNELS"] = "0"
         os.environ.pop("COMFY_HPU_KREA2_PHASE1_ONLY", None)
     elif mode == "strict_fp_mm":
         os.environ["COMFY_HPU_DISABLE_KREA2_OPT"] = "0"
         os.environ["COMFY_HPU_KREA2_STRICT_FP_MM"] = "1"
         os.environ.setdefault("COMFY_HPU_KREA2_DISABLE_RMW_ATTN", "0")
+        os.environ["COMFY_HPU_KREA2_DISABLE_TPC_KERNELS"] = "1"
         os.environ.pop("COMFY_HPU_KREA2_PHASE1_ONLY", None)
     else:
         raise ValueError(f"Unknown mode: {mode}")
@@ -469,7 +478,7 @@ def run_bmon_capture(torch, dm, snap: dict, tag_dir: Path, use_bmon: bool, L: in
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", required=True, choices=("baseline", "phase1", "phase2", "phase3", "strict_fp_mm"))
+    parser.add_argument("--mode", required=True, choices=("baseline", "phase1", "phase2", "phase3", "phase4", "strict_fp_mm"))
     parser.add_argument("--res", default="1mp", choices=tuple(RES_MAP.keys()))
     parser.add_argument("--unet", default="krea2/redcraftKrea2RedMix3.0-fp8-scaled-ComfyUI.safetensors")
     parser.add_argument("--clip", default="qwen3vl_4b_fp8_scaled.safetensors")
@@ -674,7 +683,7 @@ def main():
                 "median_ms": round(st_med_s * 1000.0, 2),
                 "nan_count": int(torch.isnan(out_step_cpu).sum().item()),
                 "step0_metrics": step0_cmp,
-                "roofline": krea2_roofline(L, img_tokens, st_med_s, av_fp8=(args.mode == "phase3")),
+                "roofline": krea2_roofline(L, img_tokens, st_med_s, av_fp8=(args.mode in ("phase3", "phase4"))),
             }
             print(f"[standalone] median={st_med_s*1000:.2f}ms TFLOPS={standalone_info['roofline']['achieved_TFLOPS']}", flush=True)
 
@@ -694,7 +703,7 @@ def main():
                 x_h = snap["x"].to("hpu")
                 ts_h = snap["timestep"].to("hpu")
                 kw = {}
-                if hasattr(dm, "preprocess_text") and args.mode in ("phase2", "phase3", "strict_fp_mm"):
+                if hasattr(dm, "preprocess_text") and args.mode in ("phase2", "phase3", "phase4", "strict_fp_mm"):
                     pc, pr = dm.preprocess_text(c_h, lh, lw, {})
                     kw["prepared_context"] = pc
                     kw["prepared_rope"] = pr
@@ -764,7 +773,7 @@ def main():
         "ksampler_runs": runs,
         "warm_median_s": round(warm_med_s, 4),
         "warm_s_per_step": round(step_med_s, 4),
-        "roofline_from_ksampler": krea2_roofline(L, img_tokens, step_med_s, av_fp8=(args.mode == "phase3")),
+        "roofline_from_ksampler": krea2_roofline(L, img_tokens, step_med_s, av_fp8=(args.mode in ("phase3", "phase4"))),
         "standalone": standalone_info,
         "prompt_len_test": prompt_len_report,
         "hw_profile": hw_profile,

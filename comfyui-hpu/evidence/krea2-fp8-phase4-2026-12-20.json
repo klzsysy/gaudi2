@@ -1,0 +1,289 @@
+{
+  "date": "2026-12-20",
+  "status": "accepted_committed",
+  "accepted_comfyui_gaudi_commit": "b0f042ad8ee2d563bb6bd9333f2b5686d7a551d6",
+  "human_acceptance": {
+    "date": "2026-12-20",
+    "result": "passed",
+    "notes": "User approved after 5-pair P0 (pre-rebase-11dcfcc6) vs P4 multi-resolution visual inspection and native 25-step MOSS SFT rerun verification."
+  },
+  "target_model": "krea2/redcraftKrea2RedMix3.0-fp8-scaled-ComfyUI.safetensors",
+  "workflow": "comfyui-hpu/workflows/krea2-redmix30-last-api.json",
+  "baseline": {
+    "comfyui_gaudi_commit": "fdcb24fb5ed4970fb41d4b9871a2dc3ea90c824c",
+    "gaudi2_commit": "9167500b5cfb8d1de15b5214c7ce74cde6ac038d",
+    "pre_phase4_server_backup": "<SERVER_HOME>/gaudi2/comfyui-hpu/deploy-backups/pre-krea2-phase4-20261220",
+    "service_url": "<COMFYUI_URL>",
+    "hardware": "Intel Gaudi2 HL-225 (single-card formal timing on card 0 with card 1 idle)"
+  },
+  "tpc_kernels": {
+    "library_total_kernels": 33,
+    "retained_krea2_kernels": [
+      {
+        "file": "krea2_res_adaln_quant.c",
+        "vlm": "48 KiB (0-LUT auto 80 KiB VLM, st_l_v=9, ld_l_v=10)",
+        "lookup": 0,
+        "notes": "Fused optional gated residual + FP32 RMSNorm + zero-centered AdaLN + per-row dynamic FP8 quant; enables cross-block deferred residual chaining."
+      },
+      {
+        "file": "krea2_gqa_qk_rope_fp8.c",
+        "vlm": "0 B (0 VRF spills: st_l_v=0, ld_l_v=0)",
+        "lookup": 12,
+        "notes": "Row-major (loads pe_cs[r] once per row across all 48Q+12K heads) with hardware LUT rsqrt_f32; indexSpaceGeometry[0]=L with row-mapped TensorAccessPattern (kh_out allRequired=1 when k_pad > L)."
+      },
+      {
+        "file": "krea2_gqa_v_quant_fp8.c",
+        "vlm": "0 B (0 VRF spills: st_l_v=0, ld_l_v=0)",
+        "lookup": 0,
+        "notes": "256-pad + per-KV-head FP8 quant in paired 256-row all_lanes layout (_V_QUANT_CHUNKS=8); 100% bit-exact vs cast_to_fp8_v2 + _permute_v_all_lanes."
+      },
+      {
+        "file": "krea2_hnd_gate_quant_fp8.c",
+        "vlm": "15 KiB (row0_vlm[48] + eff_vlm[12]) + 3 slots at 0x3c00..0x3e00 <= 16 KiB small VLM",
+        "lookup": 18,
+        "notes": "Hardware tanh_bf16 sigmoid(x)=0.5*(1+tanh(0.5*x)) + vs_slm[48] + 8-row vectorized eff_vlm division; head_scales & sum_in kept allRequired=1 for attn.wo SRAM bundling."
+      }
+    ],
+    "rejected_and_removed": [
+      {
+        "file": "krea2_expmax_f32_fp8.c",
+        "reason": "Ablation A5 (routing b=0/26 outlier blocks through FP32-score RMW SRAM) regressed +32.1 ms/step at 1MP and +93.7 ms/step at 2MP due to 0-VLM 2-pass FP32 reads and halved tile sizes (768->408 at 1MP, 480->240 at 2MP). Deleted from repo and build."
+      }
+    ]
+  },
+  "standalone_kernel_microbench": {
+    "L_4932": {
+      "qk_rope_ms": 0.741,
+      "qk_rope_pt_compile_ms": 0.732,
+      "qk_rope_prev_head_nolut_ms": 1.065,
+      "v_quant_ch4_ms": 0.194,
+      "v_quant_ch8_ms": 0.196,
+      "hnd_gate_hs1_ms": 0.515,
+      "hnd_gate_hs1_pt_compile_ms": 0.632,
+      "hnd_gate_hs1_prev_nolut_ms": 0.934,
+      "hnd_gate_hs0_ms": 0.571,
+      "hnd_gate_hs0_pt_compile_ms": 0.424,
+      "hnd_gate_rrmse_hs1": 0.019356,
+      "hnd_gate_rrmse_hs0": 0.019117
+    },
+    "L_8658": {
+      "qk_rope_ms": 1.217,
+      "qk_rope_pt_compile_ms": 1.218,
+      "qk_rope_prev_head_nolut_ms": 1.841,
+      "v_quant_ch4_ms": 0.264,
+      "v_quant_ch8_ms": 0.220,
+      "hnd_gate_hs1_ms": 0.729,
+      "hnd_gate_hs1_pt_compile_ms": 0.975,
+      "hnd_gate_hs1_prev_nolut_ms": 1.319,
+      "hnd_gate_hs0_ms": 0.871,
+      "hnd_gate_hs0_pt_compile_ms": 0.585,
+      "hnd_gate_rrmse_hs1": 0.019215,
+      "hnd_gate_rrmse_hs0": 0.019131
+    },
+    "edge_parity": {
+      "qk_rope_max_rrmse": 0.000013,
+      "qk_rope_pad_max": 0.0,
+      "hnd_gate_extreme_hs0": { "rrmse": 0.017422, "cos": 0.999867, "scale_max_rel_pct": 0.5620, "nan": 0 },
+      "hnd_gate_extreme_hs1": { "rrmse": 0.017027, "cos": 0.999907, "scale_max_rel_pct": 0.5594, "nan": 0 }
+    }
+  },
+  "real_model_kernel_drop_ablation_ms": {
+    "1mp_card0": {
+      "keep_all": 278.92,
+      "drop_qk": 283.28,
+      "drop_hg": 281.59,
+      "drop_vq": 280.93,
+      "drop_ra": 299.81,
+      "drop_qk_hg": 284.75,
+      "drop_all": 307.12
+    },
+    "2mp_card1": {
+      "keep_all": 587.20,
+      "drop_qk": 587.21,
+      "drop_hg": 590.95,
+      "drop_vq": 584.89,
+      "drop_ra": 615.71,
+      "drop_qk_hg": 595.07,
+      "drop_all": 626.96
+    }
+  },
+  "phase4_formal_results": {
+    "1mp": {
+      "resolution": "768x1368",
+      "L": 4932,
+      "load_s": { "cpu_s": 1.341, "hpu_s": 3.623, "total_s": 4.964 },
+      "cold_0_s": 4.889,
+      "warm_runs_s": [2.353, 2.3579, 2.3558, 2.3597, 2.3538],
+      "warm_median_s": 2.3558,
+      "warm_s_per_step": 0.2945,
+      "speedup_vs_phase0": 19.174,
+      "speedup_vs_phase3": 1.104,
+      "standalone_median_ms": 280.56,
+      "achieved_TFLOPS": 487.01,
+      "vae_decode_s": 1.0855,
+      "max_in_use_gib": 16.664,
+      "nan_count": 0,
+      "inf_count": 0,
+      "step0_vs_phase2": { "rrmse_pct": 2.5766, "cosine": 0.999652, "max_abs": 0.132812, "nan_count": 0 },
+      "image_vs_phase0": { "mae_0_255": 6.2564, "rmse_0_255": 11.4422, "max_abs_0_255": 183.0, "psnr_db": 26.961, "cosine": 0.996195 },
+      "prompt_len_test": [
+        { "txtlen": 128, "L": 4256, "ms": 1323.22, "finite": true },
+        { "txtlen": 384, "L": 4512, "ms": 1330.11, "finite": true },
+        { "txtlen": 512, "L": 4640, "ms": 1366.18, "finite": true },
+        { "txtlen": 804, "L": 4932, "ms": 293.86, "finite": true }
+      ],
+      "profile_api_light": {
+        "device_span_ms": 278.596,
+        "compute_covered_pct": 98.69,
+        "mme_active_pct": 82.92,
+        "mme_union_ms": 231.013,
+        "tpc_exclusive_pct": 15.49,
+        "tpc_exclusive_ms": 43.166,
+        "edma_union_ms": 9.879,
+        "gap_ms": 3.659,
+        "recipe_count": 207
+      },
+      "bmon": {
+        "ports_seen": 32,
+        "full_capture": true,
+        "read_GB": 220.154,
+        "write_GB": 77.496,
+        "total_GB": 297.651,
+        "effective_TBps": 1.0609,
+        "hbm_util_pct_245": 43.3,
+        "hbm_util_pct_215": 49.34
+      }
+    },
+    "2mp": {
+      "resolution": "1224x1632",
+      "L": 8658,
+      "cold_0_s": 7.695,
+      "warm_median_s": 4.811,
+      "warm_s_per_step": 0.6014,
+      "speedup_vs_phase0": 11.471,
+      "speedup_vs_phase3": 1.087,
+      "standalone_median_ms": 588.91,
+      "achieved_TFLOPS": 444.99,
+      "vae_decode_s": 1.9438,
+      "max_in_use_gib": 30.142,
+      "nan_count": 0,
+      "inf_count": 0,
+      "step0_vs_phase2": { "rrmse_pct": 2.8884, "cosine": 0.999541, "max_abs": 0.179688, "nan_count": 0 },
+      "image_vs_phase0": { "mae_0_255": 11.4103, "rmse_0_255": 21.1655, "max_abs_0_255": 230.0, "psnr_db": 21.618, "cosine": 0.979681 },
+      "profile_api_light": {
+        "device_span_ms": 587.8,
+        "compute_covered_pct": 98.32,
+        "mme_active_pct": 87.92,
+        "mme_union_ms": 516.781,
+        "tpc_exclusive_pct": 10.11,
+        "tpc_exclusive_ms": 59.416,
+        "edma_union_ms": 20.949,
+        "gap_ms": 9.895,
+        "recipe_count": 415
+      },
+      "bmon": {
+        "ports_seen": 32,
+        "full_capture": true,
+        "read_GB": 560.979,
+        "write_GB": 189.862,
+        "total_GB": 750.84,
+        "effective_TBps": 1.275,
+        "hbm_util_pct_245": 52.04,
+        "hbm_util_pct_215": 59.3
+      }
+    },
+    "2mp_916": {
+      "resolution": "1088x1928",
+      "L": 9032,
+      "cold_0_s": 7.871,
+      "warm_median_s": 5.090,
+      "warm_s_per_step": 0.6363,
+      "speedup_vs_phase2": 1.730,
+      "speedup_vs_phase3": 1.082,
+      "standalone_median_ms": 622.85,
+      "achieved_TFLOPS": 442.65,
+      "max_in_use_gib": 31.729,
+      "nan_count": 0,
+      "inf_count": 0
+    },
+    "3mp": {
+      "resolution": "1328x2368",
+      "L": 13088,
+      "cold_0_s": 11.8015,
+      "warm_runs_s": [8.6277, 8.6407, 8.6427, 8.6277, 8.6374],
+      "warm_median_s": 8.6374,
+      "warm_s_per_step": 1.0797,
+      "speedup_vs_phase2": 1.941,
+      "speedup_vs_phase3": 1.069,
+      "standalone_median_ms": 1067.63,
+      "achieved_TFLOPS": 408.43,
+      "vae_decode_s": 2.5482,
+      "max_in_use_gib": 50.244,
+      "nan_count": 0,
+      "inf_count": 0,
+      "profile_api_light": {
+        "device_span_ms": 1066.404,
+        "compute_covered_pct": 99.06,
+        "mme_active_pct": 87.95,
+        "mme_union_ms": 937.95,
+        "tpc_exclusive_pct": 10.36,
+        "tpc_exclusive_ms": 110.441,
+        "edma_union_ms": 46.74,
+        "gap_ms": 10.058,
+        "recipe_count": 726
+      }
+    }
+  },
+  "regression_suite": {
+    "tpc_check": "PASS",
+    "smoke": "PASS",
+    "hpu_krea2_fp8_test_collected_passed": 55,
+    "hpu_other_24_files_passed": 586,
+    "card0_passed": 344,
+    "card1_passed": 297,
+    "total_passed": 641,
+    "total_failed": 0,
+    "phase4_dynamo_graph_breaks": 0
+  },
+  "live_8189_verification": {
+    "krea2_redmix30": {
+      "cold_1mp": { "wall_s": 22.9937, "exec_s": 22.536, "shape": [1368, 768, 3], "http_status": 200 },
+      "warm_1mp_runs_wall_s": [3.0334, 3.0361, 3.3646],
+      "warm_1mp_runs_exec_s": [2.908, 2.925, 2.934],
+      "warm_1mp_median_wall_s": 3.0361,
+      "warm_1mp_median_exec_s": 2.925,
+      "speedup_1mp_vs_live_baseline_45_43s": 15.532,
+      "reload_1mp": { "wall_s": 23.751, "exec_s": 13.539, "http_status": 200 },
+      "reload_aa": { "mae_0_255": 0.0, "max_abs_0_255": 0.0, "psnr_db": "inf", "prompt_text_match": true },
+      "cold_2mp_34": { "wall_s": 7.5659, "exec_s": 7.471, "shape": [1632, 1224, 3], "http_status": 200 },
+      "warm_2mp_34": { "wall_s": 6.2736, "exec_s": 5.849, "shape": [1632, 1224, 3], "http_status": 200 },
+      "speedup_2mp_34_vs_live_baseline_57_31s": 9.798,
+      "cold_2mp_916": { "wall_s": 7.5679, "exec_s": 7.328, "shape": [1928, 1088, 3], "http_status": 200 },
+      "warm_2mp_916": { "wall_s": 6.4188, "exec_s": 5.985, "shape": [1928, 1088, 3], "http_status": 200 },
+      "cold_3mp_916": { "wall_s": 11.8932, "exec_s": 11.46, "shape": [2368, 1328, 3], "http_status": 200 },
+      "warm_3mp_916": { "wall_s": 10.4315, "exec_s": 9.996, "shape": [2368, 1328, 3], "http_status": 200 }
+    },
+    "regressions": {
+      "krea2_turbo_fp8_scaled": { "wall_s": 9.443, "exec_s": 9.004, "shape": [1368, 768, 3], "http_status": 200 },
+      "redcraft23_int8": { "wall_s": 31.0874, "exec_s": 30.649, "shape": [1368, 768, 3], "http_status": 200 },
+      "qwen21_fp8_pe_mtp": { "wall_s": 79.3051, "exec_s": 78.704, "shape": [1920, 1088, 3], "http_status": 200 },
+      "moss_sft_bf16_4step": { "wall_s": 32.95, "exec_s": 32.148, "shape": [1024, 1024, 3], "http_status": 200 }
+    },
+    "fresh_log_clean": true
+  },
+  "deployed_files_sha256": {
+    "README.md": "c05c95d5425b936280bb40151c57ac21693e660c19e93df47104c7fb003759b3",
+    "comfy/ldm/krea2/hpu.py": "d58c012fb9cb6419a2b8e1be3f00cbbf5c39d4fdf2755da05b0ec17c3454ee86",
+    "comfy/ldm/krea2/model.py": "b0ebaada860ac84e97069ddc20e2a024c6f952c3797e0a2cfec2fbb0b55c40d7",
+    "comfy/text_encoders/hpu_qwen35_tpc/__init__.py": "6b1752e05001eae00bd59bec208dc5d30e737538dc76c6a571f32f918739a213",
+    "comfy/text_encoders/hpu_qwen35_tpc/bridge.cpp": "73bbc80f86e6cb5b86ec0c41b3095002459db3dde91ef10587c5cf3e7053ea31",
+    "comfy/text_encoders/hpu_qwen35_tpc/glue.cpp": "35a3f49b4f59887ed20de36c158f858461a7a8b37d227ee6b6479c5eb8d15583",
+    "comfy/text_encoders/hpu_qwen35_tpc/params.h": "10e7e54f615b554c89fae63fca0844f34e423fc74fe306a2cc10057366386ef7",
+    "comfy/text_encoders/hpu_qwen35_tpc/krea2_res_adaln_quant.c": "406b50ba6464a694b1f048e40b0b8a25562f7db1f562088c9be9ddcdfb3f7c17",
+    "comfy/text_encoders/hpu_qwen35_tpc/krea2_gqa_qk_rope_fp8.c": "1ff85ec931ffa9ae4491b93cc8276da3dbb78fed4fce18f32bd43428006bc143",
+    "comfy/text_encoders/hpu_qwen35_tpc/krea2_gqa_v_quant_fp8.c": "18f267d6f5138e92684162808f347ade8ca7c1176a0e8512a449226a67e9f40b",
+    "comfy/text_encoders/hpu_qwen35_tpc/krea2_hnd_gate_quant_fp8.c": "308a73120168d3dc5c34c95ea0fb8eba4255ce5b204a2d74896472b67d958de7",
+    "scripts/gaudi/build_qwen35_tpc.py": "a364dcb4fbd92012bc221e8155716a4c22d1bbe13685f2459b31d157e6187359",
+    "tests-unit/comfy_test/hpu_krea2_fp8_test.py": "9cf8231ba77b1960c2034d0c57c68939ccaddcd562824f94117d8e11c4e71f7d"
+  }
+}

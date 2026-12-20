@@ -9,15 +9,43 @@
 | 项目 | 当前值 |
 |---|---|
 | 线上服务与目录 | `$COMFYUI_URL`（`http://<COMFYUI_HOST>:8189`，配置见本地 `deployment/gaudi.env`）· `<SERVER_HOME>/ComfyUI-Gaudi`（原始 `<SERVER_HOME>/ComfyUI` 只读） |
-| 基线产品提交 | **`fdcb24fb5ed4970fb41d4b9871a2dc3ea90c824c`**（Krea2 FP8 DiT Phase 3；Phase 1–2 `779e9cb7`；上游 `v0.49.0` Rebase 基线 `8146e949`，回滚分支 `pre-rebase-11dcfcc6`） |
-| 当前部署状态 | **`accepted_committed`**（Krea2 FP8 DiT Phase 3 已通过人工验收并提交；Phase 4 开发中） |
-| 备份目录（服务端） | `<SERVER_HOME>/gaudi2/comfyui-hpu/deploy-backups/pre-krea2-phase3-20261220`（另有 `pre-krea2-phase2-20261220`、`pre-rebase-11dcfcc6-20261220`） |
+| 基线产品提交 | **`b0f042ad8ee2d563bb6bd9333f2b5686d7a551d6`**（Krea2 FP8 DiT Phase 4；Phase 3 `fdcb24fb`；Phase 1–2 `779e9cb7`；上游 `v0.49.0` Rebase 基线 `8146e949`，回滚分支 `pre-rebase-11dcfcc6`） |
+| 当前部署状态 | **`accepted_committed`**（Krea2 FP8 DiT Phase 4 已于 2026-12-20 通过人工验收并提交，未推送） |
+| 备份目录（服务端） | `<SERVER_HOME>/gaudi2/comfyui-hpu/deploy-backups/pre-krea2-phase4-20261220`（另有 `pre-krea2-phase3-20261220`、`pre-krea2-phase2-20261220`、`pre-rebase-11dcfcc6-20261220`） |
 | 运行环境 | 双卡 Gaudi2 HL-225（正式计时单卡隔离）、Habana 1.24.2、Python 3.10、Habana torch `2.13.0a0+git2469d18`、eager、`comfy-kitchen 0.2.44`、`comfy-aimdo 0.6.2`、`frontend 1.62.3` |
-| 生产 TPC-C 算子库 | **29 核**（13 Qwen3.5 PE/MTP + 2 Qwen3-VL 解码 + 1 Qwen BF16 expmax + 6 MOSS FP8 + 2 Wan VAE + 5 Qwen FP8 DiT），`./init-hpu.sh` 编译、`./start-hpu.sh` 仅校验 |
-| 自动化回归 | `build_qwen35_tpc.py --check` PASS，`scripts.gaudi.smoke` PASS，双卡并行全量 HPU 单元测试 **`649 passed, 0 failed`**（含 32 项 Krea2 单测、9 段 Phase 3 编译区 `graph_break_count == 0` 及 80 项 Qwen2.1 RMW 单测） |
-| 默认 UI 工作流 | `Qwen-Image-2.1-Turbo-FP8-PE-MTP-HPU.json`（自动启用 Phase-3）；`qwen_image_2_1/image_qwen_image_2_1_turbo_t2i.json`；`Qwen3-VL-8B`（FP8 & BF16）作为 `TextGenerate` PE 或 CLIP 编码自动走 HPU 加速；Krea2 FP8（`redcraftKrea2RedMix3.0` / `krea2_turbo_fp8_scaled`）自动启用 Phase 3 |
+| 生产 TPC-C 算子库 | **33 核**（13 Qwen3.5 PE/MTP + 2 Qwen3-VL 解码 + 1 Qwen BF16 expmax + 6 MOSS FP8 + 2 Wan VAE + 5 Qwen FP8 DiT + 4 Krea2 FP8 DiT），`./init-hpu.sh` 编译、`./start-hpu.sh` 仅校验 |
+| 自动化回归 | `build_qwen35_tpc.py --check` PASS，`scripts.gaudi.smoke` PASS，双卡并行全量 HPU 单元测试 **`641 passed, 0 failed`**（含 55 项 Krea2 单测、7 段 Phase 4 编译区 `graph_break_count == 0`） |
+| 默认 UI 工作流 | `Qwen-Image-2.1-Turbo-FP8-PE-MTP-HPU.json`（自动启用 Phase-3）；`qwen_image_2_1/image_qwen_image_2_1_turbo_t2i.json`；`Qwen3-VL-8B`（FP8 & BF16）作为 `TextGenerate` PE 或 CLIP 编码自动走 HPU 加速；Krea2 FP8（`redcraftKrea2RedMix3.0` / `krea2_turbo_fp8_scaled`）自动启用 Phase 4 |
 
-### 1.1 上一轮验收交付记录（Krea2 FP8 DiT Phase 3：原生 4:1 GQA 多块 K RMW FP8 SRAM Attention，提交 `fdcb24fb`）
+### 1.1 最新验收交付记录（Krea2 FP8 DiT Phase 4：4 枚定制 Gaudi2 TPC-C 内核 + 跨块残差链，提交 `b0f042ad`）
+
+- **状态**：`accepted_committed`（已于 2026-12-20 通过人工验收并提交，未推送；经 5 组 P0 vs P4 多分辨率对比人工目视确认及 25 步原生 MOSS SFT 复验通过；基线提交 `fdcb24fb5ed4970fb41d4b9871a2dc3ea90c824c` → 产品提交 **`b0f042ad8ee2d563bb6bd9333f2b5686d7a551d6`**，专题详情见 [KREA2_DIT.md](optimization/KREA2_DIT.md) §4.6 与 [GAUDI2_KERNEL_PLAYBOOK.md](optimization/GAUDI2_KERNEL_PLAYBOOK.md) §1.5）
+- **核心改动**：
+  - **4 枚 Krea2 FP8 TPC-C 内核（`comfy/text_encoders/hpu_qwen35_tpc/`，算子库升至 33 核）**：`krea2_res_adaln_quant.c`（48 KiB 0-LUT VLM，跨块延迟残差+RMSNorm+AdaLN+FP8）、`krea2_gqa_qk_rope_fp8.c`（0 B VLM / 0 spill，行优先 + 硬件 LUT `rsqrt_f32`）、`krea2_gqa_v_quant_fp8.c`（0 B VLM / 0 spill，`_V_QUANT_CHUNKS=8`，100% 位精确直写 256 行 `all_lanes`）、`krea2_hnd_gate_quant_fp8.c`（15 KiB 小 VLM + `tanh_bf16` + 8 行向量化 `eff_vlm`，`sum_in` 保 `allRequired=1`）。
+  - **淘汰移除 `krea2_expmax_f32_fp8.c`**：实模 `A5` 反慢 `+32.1 / +93.7 ms/step`（1MP/2MP），已删除并回退 `hpu_attention.py`。
+  - **`comfy/ldm/krea2/hpu.py` & `model.py`**：缓存 `pe_cs`、7 段零图断 Phase 4 编译区、跨块 `deferred_res` 传递与非 TPC 块/尾部 flush、移除非 `malloc_graph_recording()` 下冗余 `combined.copy_()`、保留 SwiGLU+`cast_to_fp8_v2` 的 PyTorch SRAM 捆绑。
+  - **`README.md` & `tests-unit/comfy_test/hpu_krea2_fp8_test.py`**：更新 Krea 2 优化行与 `33-kernel` 说明；单测扩至 55 项（覆盖 4 核独立/边缘精度、位精确 `v_quant`、残差链含 fallback 块、7 段 0 graph break、动态 seqlen 与全部回退开关）。
+- **关键实测结果**（证据：[krea2-fp8-phase4-2026-12-20.json](evidence/krea2-fp8-phase4-2026-12-20.json)）：
+  - **单卡 1MP 9:16 (`768×1368`, `L=4,932`)**：DiT 8 步热态 `2.602 →` **`2.356 s` (`0.294 s/it`, `19.17×` vs P0)**，standalone **`280.56 ms` (`487.01 TF/s`)**，**`mme_active = 82.92%`**（`+8.89 pp`），`recipes 372→207`，BMON 32 端口总流量 `389.15 →` **`297.65 GB`**（写 **`77.50 GB`**, `-69.0%` vs P2），`step0 vs P2 = 2.5766%`，`PSNR = 26.961 dB`（`+1.04 dB` vs P3）。
+  - **单卡 2MP 3:4 (`1224×1632`, `L=8,658`)**：DiT 8 步热态 `5.230 →` **`4.811 s` (`0.601 s/it`, `11.47×` vs P0)**，standalone **`588.91 ms` (`444.99 TF/s`)**，**`mme_active = 87.92%`**（`+8.77 pp`），`recipes 580→415`，BMON **`750.84 GB`**（写 `-27.1%` vs P3），`step0 vs P2 = 2.8884%`，`PSNR = 21.618 dB`。
+  - **单卡 2MP 9:16 / 3MP 9:16**：2MP 9:16 `5.508 →` **`5.090 s`（`0.636 s/it`）**；3MP 9:16 `9.234 →` **`8.637 s`（`1.080 s/it`）**、**`mme_active = 87.95%`**、`recipes 891→726`、`nan=0`。
+  - **线上 `8189` 端到端与回归**：1MP 热态 **`exec = 2.925 s`（`wall = 3.036 s`, `15.53×` vs 基线 `45.43 s`，`/free` `MAE=0.0, prompt_text_match=True`）**；2MP 3:4 **`exec = 5.849 s`（`9.80×`）**；2MP 9:16 **`exec = 5.985 s`（`1.79×` vs 用户 `10.71 s`）**；3MP 9:16 **`exec = 9.996 s`（破 10 秒！`1.89×` vs 用户 `18.94 s`）**。4 项回归全 HTTP 200 合法 PNG，新鲜 `logs/hpu.log` `LOG_CLEAN`。
+- **已部署文件 SHA256**（本地暂存与服务端 `<SERVER_HOME>/ComfyUI-Gaudi` 逐位一致）：
+  - `README.md`: `c05c95d5425b936280bb40151c57ac21693e660c19e93df47104c7fb003759b3`
+  - `comfy/ldm/krea2/hpu.py`: `d58c012fb9cb6419a2b8e1be3f00cbbf5c39d4fdf2755da05b0ec17c3454ee86`
+  - `comfy/ldm/krea2/model.py`: `b0ebaada860ac84e97069ddc20e2a024c6f952c3797e0a2cfec2fbb0b55c40d7`
+  - `comfy/text_encoders/hpu_qwen35_tpc/__init__.py`: `6b1752e05001eae00bd59bec208dc5d30e737538dc76c6a571f32f918739a213`
+  - `comfy/text_encoders/hpu_qwen35_tpc/bridge.cpp`: `73bbc80f86e6cb5b86ec0c41b3095002459db3dde91ef10587c5cf3e7053ea31`
+  - `comfy/text_encoders/hpu_qwen35_tpc/glue.cpp`: `35a3f49b4f59887ed20de36c158f858461a7a8b37d227ee6b6479c5eb8d15583`
+  - `comfy/text_encoders/hpu_qwen35_tpc/params.h`: `10e7e54f615b554c89fae63fca0844f34e423fc74fe306a2cc10057366386ef7`
+  - `comfy/text_encoders/hpu_qwen35_tpc/krea2_res_adaln_quant.c`: `406b50ba6464a694b1f048e40b0b8a25562f7db1f562088c9be9ddcdfb3f7c17`
+  - `comfy/text_encoders/hpu_qwen35_tpc/krea2_gqa_qk_rope_fp8.c`: `1ff85ec931ffa9ae4491b93cc8276da3dbb78fed4fce18f32bd43428006bc143`
+  - `comfy/text_encoders/hpu_qwen35_tpc/krea2_gqa_v_quant_fp8.c`: `18f267d6f5138e92684162808f347ade8ca7c1176a0e8512a449226a67e9f40b`
+  - `comfy/text_encoders/hpu_qwen35_tpc/krea2_hnd_gate_quant_fp8.c`: `308a73120168d3dc5c34c95ea0fb8eba4255ce5b204a2d74896472b67d958de7`
+  - `scripts/gaudi/build_qwen35_tpc.py`: `a364dcb4fbd92012bc221e8155716a4c22d1bbe13685f2459b31d157e6187359`
+  - `tests-unit/comfy_test/hpu_krea2_fp8_test.py`: `9cf8231ba77b1960c2034d0c57c68939ccaddcd562824f94117d8e11c4e71f7d`
+
+### 1.2 上一轮验收交付记录（Krea2 FP8 DiT Phase 3：原生 4:1 GQA 多块 K RMW FP8 SRAM Attention，提交 `fdcb24fb`）
 
 - **状态**：`accepted_committed`（已于 2026-12-20 通过人工验收并提交，未推送；基线提交 `779e9cb7b3d34c6706ade64299462d569b5a2a8b` → 产品提交 **`fdcb24fb5ed4970fb41d4b9871a2dc3ea90c824c`**，专题详情见 [KREA2_DIT.md](optimization/KREA2_DIT.md)）
 - **核心改动**：
@@ -34,7 +62,7 @@
   - `comfy/ldm/krea2/hpu.py`: `bbd01ab98c1d9d38c25ea62da898e059ed6191c168766721e10d73df6a7ff6a1`
   - `tests-unit/comfy_test/hpu_krea2_fp8_test.py`: `964d32a7eda4224f962afaf8f48c1ac31401749aa05fc7bf9795c672cbd0b333`
 
-### 1.2 上一轮验收交付记录（Krea2 FP8 DiT Phase 0–2 + 上游 v0.49.0 Rebase，提交 `779e9cb7`）
+### 1.3 上一轮验收交付记录（Krea2 FP8 DiT Phase 0–2 + 上游 v0.49.0 Rebase，提交 `779e9cb7`）
 
 - **状态**：`accepted_committed`（已于 2026-12-20 通过人工验收并提交，未推送；上游 Rebase 基线 `8146e949ca0320c44659694fa0bbc376e7f25ba0` → 产品提交 **`779e9cb7b3d34c6706ade64299462d569b5a2a8b`**，专题详情与消融记录见 [KREA2_DIT.md](optimization/KREA2_DIT.md)）
 - **核心改动**：
@@ -55,7 +83,7 @@
   - `tests-unit/comfy_test/hpu_fp8_linear_test.py`: `1dc16d7e591ad39a245b7081706218bedff506aa46ccbf205598ee753844657a`
   - `tests-unit/comfy_test/hpu_krea2_fp8_test.py`: `feedff7ccd39ce13d1d13967849dd275f2996c69d3e463e59dca2989f4eaf454`
 
-### 1.3 上一轮验收交付记录（Qwen3-VL-8B FP8 & BF16 HPU 解码适配，提交 `11dcfcc6`）
+### 1.4 上一轮验收交付记录（Qwen3-VL-8B FP8 & BF16 HPU 解码适配，提交 `11dcfcc6`）
 
 - **状态**：`accepted_committed`（已于 2026-12-05 通过人工验收并提交推送；基线 `32d3c526b86d1bacb29c0f33988a62b6a70c6cb4` → 产品提交 `11dcfcc65520e6bb50a791fa98441ee6b27003ae`）
 - **核心改动**：
@@ -81,7 +109,7 @@
   - `scripts/gaudi/build_qwen35_tpc.py`: `4bb381a1ed28378c0fab2b689a2141186c3685c2af9fe975e98ee7fa83ea4bfd`
   - `tests-unit/comfy_test/hpu_qwen3vl_decode_test.py`: `9c99c25ed19f2cdb55a619fb3a3b2f0fb4c2055f9f50a4ce9d014db90765c45f`
 
-### 1.4 上一轮验收交付记录（Qwen-Image 2.1 编辑工作流 P0 + P1，提交 `32d3c526`）
+### 1.5 上一轮验收交付记录（Qwen-Image 2.1 编辑工作流 P0 + P1，提交 `32d3c526`）
 
 - **状态**：`accepted_committed`（已于 2026-11-29 通过人工验收并提交推送；基线 `0deb7f3eb9ce91a14b81744bbeba36a77f686af7` → 产品提交 `32d3c526b86d1bacb29c0f33988a62b6a70c6cb4`）
 - **核心改动**：
@@ -128,6 +156,7 @@
 | 12-03..05 | `32d3c526` → **`11dcfcc6`** | Qwen3-VL-8B FP8 & BF16 HPU 解码适配 | 6 层模块化静态编译 + 8 步片上批量环 + 按需连续增长分桶 KV + 步级共享 `attn_mask` + `FusedSDPA("fp32")`；新增 2 核 TPC-C（`qwen3vl_qk_norm_rope`、`qwen3vl_sample_step`）与 `rmsnorm_quant` `store_norm=2` 纯 BF16 路径（库升至 29 核）；`llama.py` 预填充 `past_len==0` 走原生 RoPE/`FusedSDPA` 与共享 FP8 量化 | WF#11 FP8 解码 `3.95→169.4 tok/s`（**`42.9×`**，短 prompt `176.3`，8189 整图 `8.06 s`）；BF16 `5.95→122.6 tok/s`（**`20.6×`**，短 prompt `127.4`，`1.931 TB/s` 占峰值 `77.9%`，8189 整图 `6.87 s`）；BMON 零溢写、贪婪 `32/32` 精确一致 | [TEXT_DECODE_MTP](optimization/TEXT_DECODE_MTP.md) |
 | 12-20 | `8146e949` → **`779e9cb7`** | Krea2 FP8 DiT Phase 0–2 + 上游 v0.49.0 Rebase | 58 提交 rebase 至 `v0.49.0`；C/OpenMP AVX2 E4M3FN 位运算缩放核 + 缓存 LUT `.int()`；96 层 `full_precision_mm=true` 迁入逐行动态 FP8；`preprocess_text`/`extra_conds`（兼容 5D Wan21 latent）缓存 + Pairwise RoPE + 两段零图断静态编译 + 原生 4:1 GQA `FusedSDPA("None")` | 1MP 冷加载 `13.11→4.96 s`；DiT 8 步热态 `45.17→3.58 s`（**`12.61×`**，`mme_active 2.85→67.36%`，BMON `1.3735 TB/s`）；2MP `55.19→8.36 s`（`6.60×`）；8189 1MP 热态 `45.43→4.12 s`（**`11.02×`**，`/free` `MAE=0`）；675 单测 0 失败 | [KREA2_DIT](optimization/KREA2_DIT.md) |
 | 12-20 | `779e9cb7` → **`fdcb24fb`** | Krea2 FP8 DiT Phase 3（原生 4:1 GQA RMW SRAM Attention） | `launch_rmw_plan` 支持 `gqa_ratio` 零 KV 复制共享 12 KV 头（复用 27 KiB 0-LUT `qwen_expmax_fp8`，单 `rmw_s ≤ 16 MiB` + 4 槽 `p_secs` + `_InflightTracker(2)`）；9 段零图断编译区 + `COMFY_HPU_KREA2_DISABLE_RMW_ATTN=1`；基于 `_tensor_version_key`（兼容 inference tensor）的 `_RMW_MAX_QKNORM_PROD=12.0` 自动将极端 `b=0/26` 回退 `FusedSDPA("None")`，26/28 层走 RMW FP8 SRAM | 1MP DiT 热态 `3.58→` **`2.60 s`**（**`17.36×` vs P0**，`mme_active 74.03%`，总写 `-54.3%`，`PSNR 25.925 dB`）；2MP 3:4 **`5.23 s`**（**`10.55×`** 破 10×，`mme_active 79.15%`，BMON `1.4089 TB/s`）；3MP **`9.23 s`**（`1.82×`，显存 `-30.6 GiB`，`mme_active 81.66%`）；8189 1MP **`3.16 s`**（`14.36×`，`/free` `MAE=0`）；649 单测 0 失败 | [KREA2_DIT](optimization/KREA2_DIT.md) |
+| 12-20 | `fdcb24fb` → **`b0f042ad`** | Krea2 FP8 DiT Phase 4（4 枚定制 TPC-C 内核 + 跨块残差链） | 新增 `krea2_res_adaln_quant`（48 KiB 0-LUT VLM，跨块延迟残差）、`krea2_gqa_qk_rope_fp8`（0 B VLM 行优先 + LUT `rsqrt_f32`）、`krea2_gqa_v_quant_fp8`（0 B VLM，位精确直写 `all_lanes`）、`krea2_hnd_gate_quant_fp8`（15 KiB 小 VLM + `tanh_bf16` + 8 行向量化）；淘汰反慢的 `krea2_expmax_f32_fp8`；7 段零图断编译区（库升至 33 核） | 1MP DiT 热态 `2.60→` **`2.36 s`**（**`19.17×` vs P0**，`mme_active 82.92%`，`recipes 207`，`PSNR 26.961 dB`）；2MP 3:4 **`4.81 s`**（**`11.47×`**，`mme_active 87.92%`）；3MP **`8.64 s`**（`mme_active 87.95%`）；8189 1MP/2MP/3MP **`2.93 / 5.85 / 10.00 s`**（`/free` `MAE=0`）；641 单测 0 失败 | [KREA2_DIT](optimization/KREA2_DIT.md) |
 
 ---
 
@@ -158,5 +187,6 @@
 | **FP8 小 M 权重拼接（`gate_up`/`qkvz`/`qkv`）** | M0 微基准 `attn_qkv_merged` 慢 37%、`mlp_merged` 引入 `2.2%` 误差；动态行尺度 + per-channel 权尺度触发 `synStatus 26` | 仅当 `fp8_gemm_v2` 完整支持动态行×逐通道 scale 且 M0 微基准先证净收益 |
 | **32 层单片 MTP 编译 / 2–8 步静态展开 / Lazy HPUGraph** | 32 层单片 MTP 调度退化（`34.4 ms` / 编译 `74 s`）；4–8 步展开冷编译 `155–1381 s`；Lazy HPUGraph 热态弱于模块化 eager + 8 步片上批量环 | 新版 Habana 编译器消除大图退化或支持 eager 原生 Graph 时重测 |
 | **粗粒度 KV 分桶切片（`256/512/1024`）** | `c.key[:, :, :vcap]` 非连续拷贝叠加冷编译，M3 实测单 verify 反慢 `+0.75 ms` | 仅当内核原生支持带步长/动态有效长度零拷贝读取且无精度退化 |
+| **`krea2_expmax_f32_fp8`（0-VLM FP32-score RMW）** | Krea2 `b=0/26` 切至 FP32 scores 迫使 `tile` 减半（`768→408` @ 1MP、`480→240` @ 2MP），双遍读 SRAM 反慢 **`+32.1 / +93.7 ms/step`** | 仅当 `DEVICE_ATTRIBUTE_MAX_RMW_SIZE > 16 MiB` 或支持更大 VLM 单遍 FP32 归约时重测 |
 | **直接 SCAL/QMAN 注意力流水** | 原型核心 `6.63 ms`，但 `gates.cpu()` + 双重 `synchronize()` 击碎异步流水且静态 staging 拷贝拖慢整图至 `11.6–14.0 s` | 仅当消除全部 CPU 同步判定、实现零拷贝动态基地址绑定后重测 |
 | **`pv256`（V 补 128 列 1 算 `P@1`）与 `tanh_bf16`** | `pv256` 使 V/O HBM 流量翻倍三子图全变慢；`tanh_bf16` 使 VAE PSNR 暴跌 `-15.0 dB` | 不建议重测 |

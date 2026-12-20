@@ -1,10 +1,10 @@
 # Gaudi2 TPC-C、Synapse RMW SRAM 与编译工程手册
 
-本文沉淀在单卡 **Gaudi2 HL-225 / Habana 1.24.2** 上手写 **29 枚生产级 TPC-C 内核**、构建 **公开 Synapse C API RMW 片上 SRAM 流水** 以及调优 **PyTorch `torch.compile(backend="hpu_backend")`** 过程中经实机验证的硬规律、反直觉陷阱与外部源码参考。适合作为后续任何新模型优化的直接查表手册。
+本文沉淀在单卡 **Gaudi2 HL-225 / Habana 1.24.2** 上手写 **33 枚生产级 TPC-C 内核**、构建 **公开 Synapse C API RMW 片上 SRAM 流水** 以及调优 **PyTorch `torch.compile(backend="hpu_backend")`** 过程中经实机验证的硬规律、反直觉陷阱与外部源码参考。适合作为后续任何新模型优化的直接查表手册。
 
 ---
 
-## 1. 生产 29 核 Gaudi2 TPC-C 算子库总览
+## 1. 生产 33 核 Gaudi2 TPC-C 算子库总览
 
 构建入口：`ComfyUI-Gaudi` 的 `scripts/gaudi/build_qwen35_tpc.py`（由 `./init-hpu.sh` 编译为 `build/hpu/libcomfy_qwen35_tpc.so` 与 `comfy_qwen35_tpc_bridge.so`，`COMFY_HPU_DISABLE_QWEN35_TPC=1` 可整体无损回退）。源码位于 `comfy/text_encoders/hpu_qwen35_tpc/`。
 
@@ -52,6 +52,16 @@
 | *(3 扩展)* | `rmsnorm_quant.c` (`store_norm=2`) | 纯 BF16 融合残差+RMSNorm（跳过 FP8 量化）且 `!add_one` 路径全 FP32 乘权重对齐 `F.rms_norm` | FP8 省 **`-0.99 ms/tok`**，BF16 省 **`-0.43 ms/tok`** |
 
 > **反例归档**：`qwen3vl_gqa_decode_s1/s2`（纯 TPC 向量 Online Flash-Decode）在 `pos=2778` 时陷入 TPC 向量算力瓶颈（反比 MME `FusedSDPA` 慢 **`+3.6 ms/tok`**），改用“按需连续增长分桶 KV + 步级共享 `attn_mask` + MME `FusedSDPA("fp32")`”后全面胜出并删除该两核；`silu_mul_quant` 在 Qwen3-VL `M=1` 解码同样破坏 Synapse MME↔TPC SRAM 捆绑（慢 `+0.11..+0.19 ms/tok`），默认关闭。
+
+### 1.5 Krea2 FP8 DiT 套件（4 新增核，待验收）
+| # | 内核源码 | VLM / 关键设计 | 实测效果（28 层 `redcraftKrea2RedMix3.0`） |
+|---:|---|---|---|
+| 30 | `krea2_res_adaln_quant.c` | **48 KiB 0-LUT 自动 80 KiB VLM**（`st_l_v=9, ld_l_v=10`）；融合可选跨块延迟残差 `x + res*gate` + FP32 RMSNorm + AdaLN + 逐行动态 FP8 量化 | 丢弃慢 `+20.89 / +28.51 ms`（1MP/2MP），`94.3%` 与 MME 重叠 |
+| 31 | `krea2_gqa_qk_rope_fp8.c` | **0 B VLM / 0 spill**（`lookup=12`）；行优先每行加载 `pe_cs[r]` 1 次 + 硬件 LUT `rsqrt_f32` + 行映射 `TensorAccessPattern` | `1.065/1.841 → 0.741/1.217 ms`，边缘 `rrmse <= 1.3e-5`，联合 `hg` 省 `5.83/7.87 ms` |
+| 32 | `krea2_gqa_v_quant_fp8.c` | **0 B VLM / 0 spill**（`lookup=0`）；`_V_QUANT_CHUNKS=8`，256-pad + 逐 KV 头 FP8 量化直写成对 256 行 `all_lanes` | `L=8658` `0.264→0.220 ms`，100% 逐位一致（`max_u8_diff=0`） |
+| 33 | `krea2_hnd_gate_quant_fp8.c` | **15 KiB VLM + 3 槽 `0x3c00..0x3e00`（`≤ 16 KiB`）**（`lookup=18`）；硬件 `tanh_bf16` + SLM `vs_slm[48]` + 8 行向量化 `eff_vlm` 除法，`sum_in` 设 `allRequired=1` 保 `attn.wo` SRAM 捆绑 | `0.934/1.319 → 0.515/0.729 ms`（快于 `PT_compile` `18.5%/25.2%`），`70.5%` 与 `attn.wo` 重叠，极端门控 `rrmse=0.017–0.019` |
+
+> **反例归档**：`krea2_expmax_f32_fp8.c`（0-VLM 双遍读 FP32 scores 用于 Krea2 `b=0/26` 极端 QK-norm 块）迫使 `tile` 减半（`768→408` @ 1MP、`480→240` @ 2MP），实模反慢 **`+32.1 ms/step`（1MP）/ `+93.7 ms/step`（2MP）**，已彻底删除。
 
 ---
 
