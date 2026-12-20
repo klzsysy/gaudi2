@@ -11,7 +11,7 @@
 | 项目 | 配置（变量定义见 `deployment/gaudi.env`） |
 |---|---|
 | 主机与端口 | `$GAUDI_SSH_TARGET`（`<SSH_USER>@<COMFYUI_HOST>`）· 服务绑定 `$COMFYUI_URL`（`http://<COMFYUI_HOST>:8189`） |
-| 硬件与软件栈 | Intel Gaudi2 HL-225（96 GiB HBM2E、48 MB SRAM）、Linux `5.15.0-203-generic`、Habana 驱动 `1.24.2-52a555d`、基础 venv `/opt/gaudi-install/venv-1.24.2-481-ubuntu2204`、Python 3.10、Habana torch `2.13.0a0+git2469d18`、eager（`PT_HPU_LAZY_MODE=0`） |
+| 硬件与软件栈 | Intel Gaudi2 HL-225（96 GiB HBM2E、48 MB SRAM）、Linux `5.15.0-208-generic`、Habana 驱动 `1.24.2`；**线上 Docker Compose**（Ubuntu 24.04、Python `3.12.3`、Habana torch `2.13.0a0+git2469d18`、`torchvision 0.28.0+cpu`、eager `PT_HPU_LAZY_MODE=0`）；宿主机保留 `.venv`（Python `3.10`，裸跑已停） |
 | 独立产品 checkout | `$SERVER_COMFYUI_GAUDI`（`<SERVER_HOME>/ComfyUI-Gaudi`，唯一允许修改与部署的服务目录） |
 | 原始只读 checkout | `$SERVER_COMFYUI_ORIG`（`<SERVER_HOME>/ComfyUI`，**严禁修改**） |
 | 共享模型根目录 | `$SERVER_COMFYUI_MODELS/models`（`<SERVER_HOME>/ComfyUI-Models/models`，两个 checkout 均通过 `extra_model_paths.yaml` 指向此目录） |
@@ -26,6 +26,27 @@
 
 ## 2. 初始化、服务运维与单卡规则
 
+### 2.1 Docker Compose 服务（当前线上运行方式）
+
+自 `71e27578`（ComfyUI `v0.49.0`）起，线上 `:8189` 默认通过 Docker Compose 运行，裸跑 `./start-hpu.sh` 已停止。镜像为 `docker.io/klzsysy/comfyui-gaudi:{v0.49.0,v0.49.0-gaudi2-1.24.2,latest}`（预编 **33 枚** TPC-C 内核，直接挂载 `/dev/accel` 与 `/dev/infiniband`，使用独立 `shm_size: 16gb` 隔离容器 `/dev/shm`，避免 root 属主 `mem_usage_accel*` 泄漏至宿主机）。验证证据见 [docker-compose-v0.49.0-2026-12-20.json](evidence/docker-compose-v0.49.0-2026-12-20.json)。
+
+```bash
+source comfyui-hpu/deployment/gaudi.env
+ssh "$GAUDI_SSH_TARGET"
+cd "$SERVER_COMFYUI_GAUDI"   # <SERVER_HOME>/ComfyUI-Gaudi（本地 ignored .env 配置挂载与端口）
+
+docker compose ps
+docker compose logs -f comfyui-gaudi
+docker compose restart comfyui-gaudi
+docker compose up -d
+docker compose down
+```
+
+- **持久化薄 venv**：`COMFYUI_PERSIST_VENV=1` 在 `~/.cache/comfyui-gaudi/venv` 创建 `--system-site-packages --without-pip` 薄 venv；`COMFYUI_INSTALL_CUSTOM_NODE_REQS=1` 调用独立 `uv` 并动态生成临时 `uv.toml` 排除镜像内 143 个已有包，仅增量安装缺失的自定义节点依赖（`25` 包），通过 SHA256 stamp 在重启时秒级跳过并校验 Habana PyTorch 未被覆盖。
+- **双卡分配提示**：直接透传 `/dev/accel`（未安装 `habana-container-runtime`）时，Synapse 会同时枚举 `hpu:0` / `hpu:1` 并默认落到物理 `module_id=6`，`.env` 中 `HABANA_VISIBLE_MODULES=7` 单独使用不会强制隔离；若需与 `vllm-gaudi` 严格物理隔离单卡，需仅透传对应 `/dev/accel/accelX` 设备节点。
+
+### 2.2 裸跑脚本（仅作调试/回退，默认保持停止）
+
 自 `ca0d82e0` / `33cf2d55` 起，**环境初始化与服务启动已彻底分离**：
 
 ```bash
@@ -33,9 +54,9 @@ source comfyui-hpu/deployment/gaudi.env
 ssh "$GAUDI_SSH_TARGET"
 cd "$SERVER_COMFYUI_GAUDI"   # <SERVER_HOME>/ComfyUI-Gaudi
 
-# 1. 初始化环境与编译 27 核 Gaudi2 TPC-C 库（全新 clone 或修改 TPC 源码后执行）
+# 1. 初始化环境与编译 33 核 Gaudi2 TPC-C 库（全新 clone 或修改 TPC 源码后执行）
 ./init-hpu.sh                        # 完整初始化：发现 /opt/gaudi-install/venv-* -> 创建 .venv + gaudi-base.pth -> 安装依赖(含 manager_requirements.txt) -> 编译 build/hpu/*.so
-./init-hpu.sh --skip-deps --rebuild-tpc  # 已有 .venv，仅重编 27 核 TPC-C 库
+./init-hpu.sh --skip-deps --rebuild-tpc  # 已有 .venv，仅重编 33 核 TPC-C 库
 
 # 2. 启动 / 停止 / 查看日志与已部署版本（start-hpu.sh 固定用 .venv/bin/python，仅 --check 不编译）
 ./start-hpu.sh
@@ -45,8 +66,8 @@ cat .run/deployed-version
 ```
 
 **关键运维约束**：
-- **Habana PyTorch 防护**：根目录 `uv.toml` 声明 `exclude-dependencies = ["torch", "torchvision", "torchaudio", "triton", "xformers"]`，`scripts/gaudi/start.sh` 自动导出 `UV_CONFIG_FILE="$root/uv.toml"` 并启用 `--enable-manager`，防止 ComfyUI-Manager 更新自定义节点时用 PyPI CUDA `torch` 覆盖厂商 Habana PyTorch（详见 [RUNTIME](optimization/RUNTIME.md)）。
-- **TPC-C 回退开关**：设置 `COMFY_HPU_DISABLE_QWEN35_TPC=1` 可显式关闭全部 27 枚自定义 TPC-C 核，无损回退至 PyTorch 编译路径。
+- **Habana PyTorch 防护**：根目录 `uv.toml` 声明 `exclude-dependencies = ["torch", "torchvision", "torchaudio", "triton", "xformers"]`，`scripts/gaudi/start.sh` 与 `scripts/gaudi/docker-entrypoint.sh` 自动导出 `UV_CONFIG_FILE` 并启用 `--enable-manager`，防止 ComfyUI-Manager 更新自定义节点时用 PyPI CUDA `torch` 覆盖厂商 Habana PyTorch（详见 [RUNTIME](optimization/RUNTIME.md)）。
+- **TPC-C 回退开关**：设置 `COMFY_HPU_DISABLE_QWEN35_TPC=1` 可显式关闭全部 33 枚自定义 TPC-C 核，无损回退至 PyTorch 编译路径。
 - **单卡串行占卡**：独立 probe、smoke 测试与 8189 服务严格串行占卡；执行独立实验前先确认 `/queue` 为空并停止服务，等待持卡进程彻底退出再启动下一任务。
 - **内核 DKMS 核验**（重启系统前只读检查全部启动内核）：
   ```bash

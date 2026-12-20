@@ -1,0 +1,103 @@
+{
+  "date": "2026-12-20",
+  "status": "accepted_committed",
+  "deployment_mode": "docker_compose",
+  "bare_metal_stopped": true,
+  "comfyui_gaudi_commit": "71e27578a53918269ba951a1b08c2ad058c2b757",
+  "phase4_commit": "b0f042ad8ee2d563bb6bd9333f2b5686d7a551d6",
+  "pre_rebase_branch_commit": "11dcfcc65520e6bb50a791fa98441ee6b27003ae",
+  "docker_image": {
+    "repository": "docker.io/klzsysy/comfyui-gaudi",
+    "base_image": "intel/gaudi-pytorch-installer:1.24.2-481-ptfork-2.13.0-ubuntu24.04",
+    "tags": [
+      "v0.49.0",
+      "v0.49.0-gaudi2-1.24.2",
+      "latest"
+    ],
+    "image_id": "a4673f324fbd",
+    "digest": "sha256:aff65dc4334c6968d1a731341fa50edc4cd8791c45ed6158458dc63cd1874ac3",
+    "size": "6.35GB",
+    "architecture": "amd64",
+    "pypi_index_url": "https://mirrors.cloud.tencent.com/pypi/simple",
+    "docker_hub_pushed": true,
+    "internal_staging_pushed": true,
+    "offline_verify": {
+      "comfyui_version": "0.49.0",
+      "python": "3.12.3",
+      "torch": "2.13.0a0+git2469d18",
+      "torchvision": "0.28.0+cpu",
+      "tpc_kernels": 33,
+      "build_qwen35_tpc_check": "PASS"
+    }
+  },
+  "runtime_isolation": {
+    "device_mounts": ["/dev/accel:/dev/accel", "/dev/infiniband:/dev/infiniband"],
+    "shm_size": "16gb",
+    "ipc_host": false,
+    "host_dev_shm_container_leak": false,
+    "persist_venv": "/cache/comfyui-gaudi/venv (--system-site-packages --without-pip)",
+    "custom_node_reqs_sync": {
+      "strategy": "standalone uv with dynamic exclude-dependencies for 143 base-image packages",
+      "installed_packages_count": 25,
+      "habana_torch_unchanged": true,
+      "restart_stamp_hit": true
+    },
+    "custom_nodes_loaded": [
+      "ComfyUI-OpenAI-Image-Gateway (17 routes)",
+      "comfyui-easy-use v1.3.6",
+      "comfyui-kjnodes (expected PatchTritonVAE warning without triton)",
+      "comfyui_lg_samplingutils",
+      "rgthree-comfy (48 nodes)",
+      "websocket_image_save.py"
+    ],
+    "import_failed_count": 0
+  },
+  "live_verification": {
+    "service_url": "<COMFYUI_URL>",
+    "container_status": "healthy",
+    "system_stats_http": 200,
+    "system_stats_version": "0.49.0",
+    "v1_models_http": 200,
+    "v1_models": ["qwen-image-2.1-turbo-fp16", "qwen-image-2.1-turbo"],
+    "krea2_redmix30_1mp_916": {
+      "resolution": [768, 1368],
+      "steps": 8,
+      "refine_prompt": false,
+      "cold": { "wall_s": 12.793, "exec_s": 12.393 },
+      "warm1": { "wall_s": 3.192, "exec_s": 3.033 },
+      "warm2": { "wall_s": 3.205, "exec_s": 3.036 },
+      "bare_metal_phase4_exec_s": 2.925
+    },
+    "krea2_redmix30_2mp_916": {
+      "resolution": [1088, 1928],
+      "steps": 8,
+      "refine_prompt": false,
+      "cold": { "wall_s": 7.619, "exec_s": 7.221 },
+      "warm1": { "wall_s": 6.349, "exec_s": 6.169 },
+      "bare_metal_phase4_exec_s": 5.985
+    },
+    "moss_sft_bf16_1024_25step": {
+      "resolution": [1024, 1024],
+      "steps": 25,
+      "wall_s": 37.938,
+      "exec_s": 37.359,
+      "png_bytes": 1234242
+    },
+    "restart_persistence": {
+      "healthy_at_check": 9,
+      "stamp_hit_logged": true,
+      "system_stats_http": 200,
+      "v1_models_http": 200
+    },
+    "hl_smi_note": "With direct /dev/accel passthrough (no habana-container-runtime), Synapse enumerated both devices (hpu:0, hpu:1) and allocated on physical module_id=6 (index=1, 98304 MiB reserved cache), leaving module_id=7 (index=0) idle at 768 MiB; HABANA_VISIBLE_MODULES=7 in .env is not enforced by direct device passthrough alone."
+  },
+  "server_sync": {
+    "server_dir": "<SERVER_HOME>/ComfyUI-Gaudi",
+    "server_head": "71e27578a53918269ba951a1b08c2ad058c2b757",
+    "branch": "master",
+    "git_status_clean": true,
+    "pre_rebase_branch_preserved": true,
+    "cleanup_backup_dir": "<SERVER_HOME>/gaudi2/comfyui-hpu/cleanup-backup-20261220",
+    "host_bare_metal_main_py_count": 0
+  }
+}
