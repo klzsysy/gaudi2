@@ -1,0 +1,252 @@
+{
+  "date": "2026-12-20",
+  "status": "accepted_committed",
+  "accepted_comfyui_gaudi_commit": "fdcb24fb5ed4970fb41d4b9871a2dc3ea90c824c",
+  "target_model": "krea2/redcraftKrea2RedMix3.0-fp8-scaled-ComfyUI.safetensors",
+  "workflow": "comfyui-hpu/workflows/krea2-redmix30-last-api.json",
+  "baseline": {
+    "comfyui_gaudi_commit": "779e9cb7b3d34c6706ade64299462d569b5a2a8b",
+    "gaudi2_commit": "449a310bd56bd206ac0f6112907de985132494ae",
+    "pre_phase3_server_backup": "<SERVER_HOME>/gaudi2/comfyui-hpu/deploy-backups/pre-krea2-phase3-20261220",
+    "service_url": "<COMFYUI_URL>",
+    "hardware": "Intel Gaudi2 HL-225 (single-card formal timing on card 0 with card 1 idle)"
+  },
+  "qknorm_outlier_finding": {
+    "checkpoints_scanned": 10,
+    "block_0_qknorm_prod_range": [2782.56, 2809.0],
+    "block_26_qknorm_prod_range": [30.25, 31.45],
+    "remaining_26_blocks_max_prod": 5.58,
+    "block_0_raw_rmax_range": [-31166.7, 362374.8],
+    "block_0_k_centered_rmax_range": [7.8, 158734.9],
+    "block_26_raw_rmax_range": [-302.4, 3937.1],
+    "block_26_k_centered_rmax_range": [15.8, 3125.6],
+    "blocks_1_to_4_raw_rmax_max": 357.2,
+    "gate_threshold": 12.0,
+    "rmw_blocks_active": "26/28 (92.9%)",
+    "fallback_blocks": [0, 26],
+    "reason": "qwen_expmax_fp8.c applies a 0.4% BF16 safety margin on (118.9057 - m_cur), which collapses P_fp8 to all zeros (sum=0 -> NaN) at m_cur=362k; furthermore BF16 QK^T lacks log-space precision at b=0 (1 ULP=2048) and b=26 (1 ULP=16). Routing those 2 outlier blocks to FP32-softmax FusedSDPA('None') preserves exactness with zero TPC rebuild."
+  },
+  "geometry_screening": {
+    "selected_config": {
+      "max_k_blk": 14336,
+      "max_tile": 768,
+      "group_heads_rule": "gh * tph <= 84 (divisors 12,8,6,4,3,2,1)",
+      "min_seqlen": 1280,
+      "permute_v_all_lanes": "direct_fp8 (graph_breaks=0, warnings=0, 48.2-52.3 us)"
+    },
+    "layer_ms": {
+      "crossover_512": { "sdpa_none": 0.155, "sdpa_fast": 0.135, "rmw_t512_gh8": 0.227 },
+      "crossover_1024": { "sdpa_none": 0.415, "sdpa_fast": 0.263, "rmw_t512_gh8": 0.445 },
+      "crossover_1828": { "sdpa_none": 1.38, "sdpa_fast": 1.021, "rmw_t768_gh4": 0.798 },
+      "1mp_4932": { "sdpa_none": 8.402, "sdpa_fast": 6.149, "rmw_t512_gh4": 3.492, "rmw_t640_gh4": 3.239, "rmw_t768_gh4": 2.999, "rmw_t768_gh8": 2.951, "rmw_t768_gh12": 2.936, "cold_s": 0.18 },
+      "2mp_34_8658": { "sdpa_none": 24.966, "sdpa_fast": 24.237, "rmw_1blk_t480_gh4": 8.727, "rmw_2blk_t768_gh4": 9.731, "cold_s": 0.14 },
+      "2mp_916_9032": { "sdpa_none": 26.404, "sdpa_fast": 19.234, "rmw_1blk_t432_gh4": 9.249, "rmw_2blk_t768_gh4": 10.057, "cold_s": 0.19 },
+      "3mp_916_13088": { "sdpa_none": 56.569, "sdpa_fast": 53.679, "rmw_1blk_t312_gh2": 18.829, "rmw_2blk_t624_gh4": 19.524, "cold_s": 0.2 },
+      "4mp_916_17220": { "sdpa_none": 113.503, "sdpa_fast": 98.637, "rmw_2blk_t480_gh2": 33.399, "cold_s": 0.29 }
+    }
+  },
+  "phase2_new_res_references": {
+    "2mp_916": {
+      "resolution": "1088x1928",
+      "L": 9032,
+      "warm_median_s": 8.8082,
+      "warm_s_per_step": 1.101,
+      "standalone_median_ms": 1089.51,
+      "achieved_TFLOPS": 253.05,
+      "max_in_use_gib": 46.012,
+      "vae_decode_s": 1.9168
+    },
+    "3mp": {
+      "resolution": "1328x2368",
+      "L": 13088,
+      "warm_median_s": 16.7609,
+      "warm_s_per_step": 2.0951,
+      "standalone_median_ms": 2083.23,
+      "achieved_TFLOPS": 209.31,
+      "max_in_use_gib": 79.812,
+      "vae_decode_s": 2.6346
+    }
+  },
+  "phase3_formal_results": {
+    "1mp": {
+      "resolution": "768x1368",
+      "L": 4932,
+      "load_s": { "cpu_s": 1.3518, "hpu_s": 3.6936, "total_s": 5.0454 },
+      "cold_0_s": 5.8961,
+      "warm_median_s": 2.6018,
+      "warm_s_per_step": 0.3252,
+      "speedup_vs_phase0": 17.362,
+      "speedup_vs_phase2": 1.376,
+      "standalone_median_ms": 311.02,
+      "achieved_TFLOPS": 439.32,
+      "mme_weighted_util_pct": 53.91,
+      "max_in_use_gib": 16.55,
+      "nan_count": 0,
+      "inf_count": 0,
+      "step0_vs_phase2": { "rrmse_pct": 3.1877, "cosine": 0.999475, "max_abs": 0.21875 },
+      "image_vs_phase0": { "mae_0_255": 6.6986, "rmse_0_255": 12.8912, "max_abs_0_255": 181.0, "psnr_db": 25.925, "cosine": 0.995148 },
+      "prompt_len_test": [
+        { "txtlen": 128, "L": 4256, "ms": 1857.77, "finite": true },
+        { "txtlen": 384, "L": 4512, "ms": 1358.77, "finite": true },
+        { "txtlen": 512, "L": 4640, "ms": 1384.16, "finite": true },
+        { "txtlen": 804, "L": 4932, "ms": 338.34, "finite": true }
+      ],
+      "recompile_limit_warnings": 0,
+      "batch_as_strided_warnings": 0,
+      "profile_api_light": {
+        "device_span_ms": 311.046,
+        "compute_covered_pct": 98.21,
+        "mme_active_pct": 74.03,
+        "mme_union_ms": 230.279,
+        "tpc_exclusive_pct": 23.51,
+        "tpc_exclusive_ms": 73.118,
+        "mme_tpc_overlap_ms": 78.344,
+        "edma_union_ms": 13.019,
+        "gap_ms": 5.578,
+        "recipe_count": 372,
+        "profiler_slowdown_pct": 0.38
+      },
+      "bmon": {
+        "device_span_ms": 309.169,
+        "ports_seen": 32,
+        "full_capture": true,
+        "read_GB": 274.866,
+        "write_GB": 114.282,
+        "total_GB": 389.148,
+        "effective_TBps": 1.2507,
+        "hbm_util_pct_245": 51.05,
+        "hbm_util_pct_215": 58.17
+      }
+    },
+    "2mp": {
+      "resolution": "1224x1632",
+      "L": 8658,
+      "load_s": { "cpu_s": 1.35, "hpu_s": 3.7448, "total_s": 5.0948 },
+      "cold_0_s": 8.7804,
+      "warm_median_s": 5.2296,
+      "warm_s_per_step": 0.6537,
+      "speedup_vs_phase0": 10.553,
+      "speedup_vs_phase2": 1.599,
+      "standalone_median_ms": 641.95,
+      "achieved_TFLOPS": 408.23,
+      "mme_weighted_util_pct": 51.85,
+      "max_in_use_gib": 29.877,
+      "nan_count": 0,
+      "inf_count": 0,
+      "step0_vs_phase2": { "rrmse_pct": 2.0483, "cosine": 0.999746, "max_abs": 0.128906 },
+      "image_vs_phase0": { "mae_0_255": 11.8308, "rmse_0_255": 21.9069, "max_abs_0_255": 226.0, "psnr_db": 21.319, "cosine": 0.978384 },
+      "profile_api_light": {
+        "device_span_ms": 638.58,
+        "compute_covered_pct": 98.08,
+        "mme_active_pct": 79.15,
+        "mme_union_ms": 505.443,
+        "tpc_exclusive_pct": 18.43,
+        "tpc_exclusive_ms": 117.699,
+        "mme_tpc_overlap_ms": 205.514,
+        "edma_union_ms": 26.784,
+        "gap_ms": 12.258,
+        "recipe_count": 580,
+        "profiler_slowdown_pct": 0.18
+      },
+      "bmon": {
+        "device_span_ms": 636.604,
+        "ports_seen": 32,
+        "full_capture": true,
+        "read_GB": 639.792,
+        "write_GB": 260.387,
+        "total_GB": 900.179,
+        "effective_TBps": 1.4089,
+        "hbm_util_pct_245": 57.51,
+        "hbm_util_pct_215": 65.53
+      }
+    },
+    "2mp_916": {
+      "resolution": "1088x1928",
+      "L": 9032,
+      "cold_0_s": 9.1627,
+      "warm_median_s": 5.5077,
+      "warm_s_per_step": 0.6885,
+      "speedup_vs_phase2": 1.599,
+      "standalone_median_ms": 676.1,
+      "achieved_TFLOPS": 407.79,
+      "mme_weighted_util_pct": 51.95,
+      "max_in_use_gib": 31.233,
+      "nan_count": 0,
+      "inf_count": 0,
+      "step0_vs_phase2": { "rrmse_pct": 2.179, "cosine": 0.999718, "max_abs": 0.132812 },
+      "image_vs_phase2": { "mae_0_255": 8.6055, "rmse_0_255": 17.1166, "max_abs_0_255": 214.0, "psnr_db": 23.462, "cosine": 0.988066 }
+    },
+    "3mp": {
+      "resolution": "1328x2368",
+      "L": 13088,
+      "cold_0_s": 12.9857,
+      "warm_median_s": 9.2338,
+      "warm_s_per_step": 1.1542,
+      "speedup_vs_phase2": 1.815,
+      "standalone_median_ms": 1140.99,
+      "achieved_TFLOPS": 382.16,
+      "mme_weighted_util_pct": 50.17,
+      "max_in_use_gib": 49.225,
+      "nan_count": 0,
+      "inf_count": 0,
+      "step0_vs_phase2": { "rrmse_pct": 2.0072, "cosine": 0.999743, "max_abs": 0.134766 },
+      "image_vs_phase2": { "mae_0_255": 6.753, "rmse_0_255": 14.3028, "max_abs_0_255": 219.0, "psnr_db": 25.022, "cosine": 0.992102 },
+      "profile_api_light": {
+        "device_span_ms": 1135.959,
+        "compute_covered_pct": 99.04,
+        "mme_active_pct": 81.66,
+        "mme_union_ms": 927.629,
+        "tpc_exclusive_pct": 16.49,
+        "tpc_exclusive_ms": 187.283,
+        "mme_tpc_overlap_ms": 398.666,
+        "edma_union_ms": 55.893,
+        "gap_ms": 10.924,
+        "recipe_count": 891,
+        "profiler_slowdown_pct": 0.03
+      }
+    }
+  },
+  "regression_suite": {
+    "tpc_check": "PASS",
+    "smoke": "PASS",
+    "hpu_other_24_files_passed": 617,
+    "hpu_other_24_files_failed": 0,
+    "hpu_krea2_fp8_test_passed": 32,
+    "hpu_krea2_fp8_test_failed": 0,
+    "total_passed": 649,
+    "total_failed": 0,
+    "phase3_dynamo_graph_breaks": 0
+  },
+  "live_8189_verification": {
+    "inference_tensor_fix": "Added _tensor_version_key() checking t.is_inference() before accessing t._version",
+    "krea2_redmix30": {
+      "cold_1mp": { "wall_s": 24.08, "exec_s": 23.605, "shape": [1368, 768, 3], "http_status": 200 },
+      "warm_1mp_runs_wall_s": [3.287, 3.2874, 3.5973],
+      "warm_1mp_runs_exec_s": [3.14, 3.163, 3.17],
+      "warm_1mp_median_wall_s": 3.2874,
+      "warm_1mp_median_exec_s": 3.163,
+      "speedup_1mp_vs_live_baseline_45_43s": 14.363,
+      "reload_1mp": { "wall_s": 24.3701, "exec_s": 14.052, "http_status": 200 },
+      "reload_aa": { "mae_0_255": 0.0, "max_abs_0_255": 0.0, "psnr_db": "inf", "prompt_text_match": true },
+      "cold_2mp_34": { "wall_s": 7.8226, "exec_s": 7.734, "shape": [1632, 1224, 3], "http_status": 200 },
+      "warm_2mp_34": { "wall_s": 6.6944, "exec_s": 6.266, "shape": [1632, 1224, 3], "http_status": 200 },
+      "speedup_2mp_34_vs_live_baseline_57_31s": 9.146,
+      "cold_2mp_916": { "wall_s": 7.8183, "exec_s": 7.707, "shape": [1928, 1088, 3], "http_status": 200 },
+      "warm_2mp_916": { "wall_s": 6.8289, "exec_s": 6.387, "shape": [1928, 1088, 3], "http_status": 200 },
+      "cold_3mp_916": { "wall_s": 12.9186, "exec_s": 12.476, "shape": [2368, 1328, 3], "http_status": 200 },
+      "warm_3mp_916": { "wall_s": 11.0568, "exec_s": 10.606, "shape": [2368, 1328, 3], "http_status": 200 }
+    },
+    "regressions": {
+      "krea2_turbo_fp8_scaled": { "wall_s": 9.2385, "exec_s": 8.789, "shape": [1368, 768, 3], "http_status": 200 },
+      "redcraft23_int8": { "wall_s": 31.5129, "exec_s": 31.072, "shape": [1368, 768, 3], "http_status": 200 },
+      "qwen21_fp8_pe_mtp": { "wall_s": 77.4931, "exec_s": 76.897, "shape": [1920, 1088, 3], "http_status": 200 },
+      "moss_sft_bf16_4step": { "wall_s": 61.8443, "exec_s": 61.041, "shape": [1024, 1024, 3], "http_status": 200 }
+    },
+    "fresh_log_clean": true
+  },
+  "deployed_files_sha256": {
+    "comfy/ldm/modules/hpu_attention.py": "b1e58538a8924824d267d68dde5dde26b8896c0f2602efe9bca1083e4de380db",
+    "comfy/ldm/krea2/hpu.py": "bbd01ab98c1d9d38c25ea62da898e059ed6191c168766721e10d73df6a7ff6a1",
+    "tests-unit/comfy_test/hpu_krea2_fp8_test.py": "964d32a7eda4224f962afaf8f48c1ac31401749aa05fc7bf9795c672cbd0b333"
+  }
+}

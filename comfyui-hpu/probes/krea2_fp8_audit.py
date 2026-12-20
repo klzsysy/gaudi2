@@ -34,6 +34,9 @@ DEFAULT_COMFY_ROOT = Path(os.path.expanduser("~/ComfyUI-Gaudi"))
 RES_MAP = {
     "1mp": (768, 1368),
     "2mp": (1224, 1632),
+    "2mp_916": (1088, 1928),
+    "3mp": (1328, 2368),
+    "4mp": (1536, 2728),
 }
 
 # Verified exact refined prompt output from workflow 45b8c4c6 node 64 (txtlen=804).
@@ -70,10 +73,17 @@ def apply_mode_env(mode: str):
     elif mode == "phase2":
         os.environ["COMFY_HPU_DISABLE_KREA2_OPT"] = "0"
         os.environ["COMFY_HPU_KREA2_STRICT_FP_MM"] = "0"
+        os.environ["COMFY_HPU_KREA2_DISABLE_RMW_ATTN"] = "1"
+        os.environ.pop("COMFY_HPU_KREA2_PHASE1_ONLY", None)
+    elif mode == "phase3":
+        os.environ["COMFY_HPU_DISABLE_KREA2_OPT"] = "0"
+        os.environ["COMFY_HPU_KREA2_STRICT_FP_MM"] = "0"
+        os.environ["COMFY_HPU_KREA2_DISABLE_RMW_ATTN"] = "0"
         os.environ.pop("COMFY_HPU_KREA2_PHASE1_ONLY", None)
     elif mode == "strict_fp_mm":
         os.environ["COMFY_HPU_DISABLE_KREA2_OPT"] = "0"
         os.environ["COMFY_HPU_KREA2_STRICT_FP_MM"] = "1"
+        os.environ.setdefault("COMFY_HPU_KREA2_DISABLE_RMW_ATTN", "0")
         os.environ.pop("COMFY_HPU_KREA2_PHASE1_ONLY", None)
     else:
         raise ValueError(f"Unknown mode: {mode}")
@@ -459,7 +469,7 @@ def run_bmon_capture(torch, dm, snap: dict, tag_dir: Path, use_bmon: bool, L: in
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", required=True, choices=("baseline", "phase1", "phase2", "strict_fp_mm"))
+    parser.add_argument("--mode", required=True, choices=("baseline", "phase1", "phase2", "phase3", "strict_fp_mm"))
     parser.add_argument("--res", default="1mp", choices=tuple(RES_MAP.keys()))
     parser.add_argument("--unet", default="krea2/redcraftKrea2RedMix3.0-fp8-scaled-ComfyUI.safetensors")
     parser.add_argument("--clip", default="qwen3vl_4b_fp8_scaled.safetensors")
@@ -473,6 +483,8 @@ def main():
     parser.add_argument("--warm-runs", type=int, default=3)
     parser.add_argument("--save-image", type=Path, default=None)
     parser.add_argument("--ref-image", type=Path, default=None)
+    parser.add_argument("--save-step0", type=Path, default=None)
+    parser.add_argument("--ref-step0", type=Path, default=None)
     parser.add_argument("--out-json", type=Path, default=None)
     parser.add_argument("--out-dir", type=Path, default=None)
     parser.add_argument("--profile", action="store_true")
@@ -527,12 +539,13 @@ def main():
 
     print(f"[load] cpu={t_cpu_load:.3f}s hpu={t_gpu_load:.3f}s total={load_s:.3f}s layouts={dict(fp_mm_counts)}", flush=True)
 
-    # Lightly capture one mid-step snapshot for standalone/profile/bmon replay.
+    # Lightly capture exact step-0 output (call_idx==1) and mid-step snapshot (call_idx==4) for replay.
     orig_fwd = krea2_mod.SingleStreamDiT._forward
-    snap_state = {"capture": False, "call_idx": 0, "snap": None, "observed": []}
+    snap_state = {"capture": False, "call_idx": 0, "snap": None, "step0_out": None, "observed": []}
 
     def wrapped_fwd(self, x, timesteps, context, *fargs, **fkwargs):
         snap_state["call_idx"] += 1
+        cap_s0 = snap_state["capture"] and snap_state["call_idx"] == 1 and snap_state["step0_out"] is None
         if snap_state["capture"] and snap_state["call_idx"] == 4:
             pr = fkwargs.get("prepared_rope")
             pc = fkwargs.get("prepared_context")
@@ -552,7 +565,10 @@ def main():
                 "has_prepared_context": pc is not None,
                 "has_prepared_rope": pr is not None,
             })
-        return orig_fwd(self, x, timesteps, context, *fargs, **fkwargs)
+        out = orig_fwd(self, x, timesteps, context, *fargs, **fkwargs)
+        if cap_s0:
+            snap_state["step0_out"] = out.detach().cpu().float().clone()
+        return out
 
     krea2_mod.SingleStreamDiT._forward = wrapped_fwd
 
@@ -605,6 +621,28 @@ def main():
     warm_med_s = statistics.median(warm_times) if warm_times else runs[-1]["total_s"]
     step_med_s = warm_med_s / args.steps
 
+    step0_cmp = None
+    step0_out = snap_state["step0_out"]
+    if step0_out is not None:
+        if args.save_step0 is not None:
+            args.save_step0.parent.mkdir(parents=True, exist_ok=True)
+            torch.save(step0_out, args.save_step0)
+            print(f"[step0] Saved {args.save_step0} shape={tuple(step0_out.shape)}", flush=True)
+        if args.ref_step0 is not None and args.ref_step0.is_file():
+            ref_step = torch.load(args.ref_step0, map_location="cpu", weights_only=True).float()
+            diff = step0_out - ref_step
+            ref_norm = float(ref_step.norm().item())
+            rrmse_pct = (float(diff.norm().item()) / ref_norm * 100.0) if ref_norm > 0 else 0.0
+            cos_val = float(torch.nn.functional.cosine_similarity(step0_out.flatten(), ref_step.flatten(), dim=0).item())
+            step0_cmp = {
+                "ref_step0": str(args.ref_step0),
+                "rrmse_pct": round(rrmse_pct, 4),
+                "cosine": round(cos_val, 6),
+                "max_abs": round(float(diff.abs().max().item()), 6),
+                "nan_count": int(torch.isnan(step0_out).sum().item()),
+            }
+            print(f"[step0_cmp] {step0_cmp}", flush=True)
+
     standalone_info = {}
     if snap_state["snap"] is not None:
         with torch.inference_mode():
@@ -630,11 +668,13 @@ def main():
                 torch.hpu.synchronize()
                 st_times.append(time.perf_counter() - t0)
             st_med_s = statistics.median(st_times)
+            out_step_cpu = out_step.detach().cpu().float()
             standalone_info = {
                 "samples_ms": [round(t * 1000.0, 2) for t in st_times],
                 "median_ms": round(st_med_s * 1000.0, 2),
-                "nan_count": int(torch.isnan(out_step.float()).sum().item()),
-                "roofline": krea2_roofline(L, img_tokens, st_med_s),
+                "nan_count": int(torch.isnan(out_step_cpu).sum().item()),
+                "step0_metrics": step0_cmp,
+                "roofline": krea2_roofline(L, img_tokens, st_med_s, av_fp8=(args.mode == "phase3")),
             }
             print(f"[standalone] median={st_med_s*1000:.2f}ms TFLOPS={standalone_info['roofline']['achieved_TFLOPS']}", flush=True)
 
@@ -654,7 +694,7 @@ def main():
                 x_h = snap["x"].to("hpu")
                 ts_h = snap["timestep"].to("hpu")
                 kw = {}
-                if hasattr(dm, "preprocess_text") and args.mode == "phase2":
+                if hasattr(dm, "preprocess_text") and args.mode in ("phase2", "phase3", "strict_fp_mm"):
                     pc, pr = dm.preprocess_text(c_h, lh, lw, {})
                     kw["prepared_context"] = pc
                     kw["prepared_rope"] = pr
@@ -724,7 +764,7 @@ def main():
         "ksampler_runs": runs,
         "warm_median_s": round(warm_med_s, 4),
         "warm_s_per_step": round(step_med_s, 4),
-        "roofline_from_ksampler": krea2_roofline(L, img_tokens, step_med_s),
+        "roofline_from_ksampler": krea2_roofline(L, img_tokens, step_med_s, av_fp8=(args.mode == "phase3")),
         "standalone": standalone_info,
         "prompt_len_test": prompt_len_report,
         "hw_profile": hw_profile,

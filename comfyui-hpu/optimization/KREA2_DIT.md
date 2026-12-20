@@ -147,3 +147,41 @@ Gaudi2 Ridge Point 为 `865 TF/s ÷ 2.45 TB/s = 353 FLOP/Byte`。禁止制造无
   - **`/free` 重载 A/A**：`exec = 14.613 s`（`wall = 25.622 s`），与冷启 `live_1mp_a.png` 逐像素 **`MAE = 0.0, max_abs = 0.0, PSNR = inf, prompt_text_match = True`**。
   - **2MP (`1224×1632`)**：冷启 `exec = 10.376 s`（`wall = 10.808 s`），热态 **`exec = 9.398 s`**（`wall = 9.896 s`，较基线 `57.31 s` 提速 **`6.10×`**）。
   - **四项线上回归烟雾（均 HTTP 200 合法 PNG）**：`krea2_turbo_fp8_scaled` `exec = 12.205 s`、`redcraft23INT8INT4FP8_30Krea2` `exec = 17.732 s`（干净旁路 INT8）、`qwen21_fp8_pe_mtp` `exec = 99.155 s`、`moss_sft_bf16`（4 步）`exec = 68.57 s`。新鲜服务日志 **0 条推理异常 / `recompile_limit` / `batch_as_strided` 告警**。
+
+> Phase 0–2 已于 2026-12-20 通过人工验收并提交（`ComfyUI-Gaudi` **`779e9cb7b3d34c6706ade64299462d569b5a2a8b`**，`gaudi2` **`449a310bd56bd206ac0f6112907de985132494ae`**，未推送）。
+
+### 4.5 Phase 3：原生 4:1 GQA 多块 K RMW FP8 SRAM Attention（证据：[krea2-fp8-phase3-2026-12-20.json](../evidence/krea2-fp8-phase3-2026-12-20.json)）
+
+- **原生 4:1 GQA RMW 架构与双卡几何筛选**（`build_rmw_gqa_fp8_expmax_plan`，零 KV 复制，复用 27 KiB 0-LUT `qwen_expmax_fp8` TPC 核，单 `rmw_s ≤ 16 MiB` + 4 槽 `p_secs` + `_InflightTracker(2)`）：
+  - **1MP (`L=4,932`, `k_pad=5,120`)**：`FusedSDPA("None") = 8.402 ms` → **`tile=768, gh=12` `2.936 ms`（`2.86×`, `cold=0.18 s`）**；
+  - **2MP 3:4 (`L=8,658`, `k_pad=8,704`)**：`24.966 ms` → **1 块 `tile=480, gh=4` `8.727 ms`（`2.86×`, `cold=0.14 s`）**（优于 2 块 `9.731 ms`）；
+  - **2MP 9:16 (`L=9,032`, `k_pad=9,216`)**：`26.404 ms` → **1 块 `tile=432, gh=4` `9.249 ms`（`2.85×`, `cold=0.19 s`）**（优于 2 块 `10.057 ms`）；
+  - **3MP 9:16 (`L=13,088`, `k_pad=13,312`)**：`56.569 ms` → **1 块 `tile=312, gh=2` `18.829 ms`（`3.00×`, `cold=0.20 s`）**（优于 2 块 `19.524 ms`）；
+  - **4MP 9:16 (`L=17,220`, 2 块 `8,704+8,704`)**：`113.503 ms` → **2 块 `tile=480, gh=2` `33.399 ms`（`3.40×`, `cold=0.29 s`）**；
+  - **最优统一规则**：`max_k_blk=14336, max_tile=768, gh*tph<=84, min_seqlen=1280`；`_permute_v_all_lanes` 采用 `direct_fp8`（`graph_breaks=0, warnings=0, 48.2–52.3 µs`）。
+- **关键异常发现（全量扫描 10 个 Krea2 权重）**：
+  - 全部 10 个 Krea2 模型在第 `0` 层（`qnorm_max×knorm_max = 2,782–2,809`, `raw_rmax = 362,374.8`）和第 `26` 层（`30.25–31.45`, `raw_rmax = 3,937.1`）均存在极端 QK-norm 权重，其余 **26/28 层** 均 `≤ 5.58`（`raw_rmax ≤ 357.2`）。
+  - `qwen_expmax_fp8.c` 为防 BF16 舍入上溢到 `NaN` 预留 `0.4%` 偏置余量，在 `m_cur = 362k` 时余量达 `1,449` 导致整行 `P_fp8` 归零（`sum_out = 0 → NaN`），且 K-centering 后 `b=0/26` 仍有 `158,735 / 3,126`，BF16 `QK^T` 本身也失去对数精度（`1 ULP = 2,048 / 16`）。
+  - **解决方案（零 TPC 改动）**：在 `comfy/ldm/krea2/hpu.py` 加入 `_block_qknorm_rmw_safe`（`_RMW_MAX_QKNORM_PROD = 12.0` + `_tensor_version_key` 兼容 inference tensor 与普通 tensor），仅将 `b=0/26` 回退至 FP32-softmax `FusedSDPA("None")`，其余 **26/28 层（92.9%）** 走原生 4:1 GQA RMW FP8 SRAM Attention；后续 Phase 4 可再评估是否引入 FP32 偏置 TPC 核。
+- **正式单卡评测（空闲卡 0，1 cold + 5 warm，全部 `nan=0, inf=0`）**：
+
+| 分辨率 | Phase 2 热态 | Phase 3 Cold / Warm (`s/it`) | 较基线 / P2 加速 | 独立单步 (`TF/s`) | 峰值显存 | `step0` vs P2 RRMSE | 8 步 VAE `PSNR / MAE` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **1MP (`768×1368`, `L=4,932`)** | `3.581 s` | `5.896` / **`2.602 s`** (`0.325`) | **`17.36×`** / `1.38×` | `311.02 ms` (`439.32`) | `16.55 GiB` (`-4.5`) | `3.1877%` (`cos=0.99948`) | vs P0: **`25.925 dB / 6.699`** |
+| **2MP 3:4 (`1224×1632`, `L=8,658`)** | `8.361 s` | `8.780` / **`5.230 s`** (`0.654`) | **`10.55×`** / `1.60×` | `641.95 ms` (`408.23`) | `29.88 GiB` (`-13.6`) | `2.0483%` (`cos=0.99975`) | vs P0: `21.319 dB / 11.831` |
+| **2MP 9:16 (`1088×1928`, `L=9,032`)** | `8.808 s` | `9.163` / **`5.508 s`** (`0.689`) | — / `1.60×` | `676.10 ms` (`407.79`) | `31.23 GiB` (`-14.8`) | `2.1790%` (`cos=0.99972`) | vs P2: `23.462 dB / 8.606` |
+| **3MP 9:16 (`1328×2368`, `L=13,088`)** | `16.761 s` | `12.986` / **`9.234 s`** (`1.154`) | — / **`1.82×`** | `1,140.99 ms` (`382.16`) | `49.23 GiB` (**`-30.6`**) | `2.0072%` (`cos=0.99974`) | vs P2: **`25.022 dB / 6.753`** |
+
+- **硬件时间线与 32 端口 AXI BMON**：
+  - **1MP**：`mme_active = 74.03%`（`230.28 / 311.05 ms`，`MME:fp8_gemm_bf16 = 153.40 ms`、`TPC:sdpa_fwd_bf16` 外露仅 `5.49 ms`、`EDMA:memcpy` 外露 `2.62 ms`、`recipes = 372`）；BMON（`32` 端口, `full_capture=True`）：`read = 274.87 GB`、**`write = 114.28 GB`（较 P2 `249.98 GB` 降 `-54.3%`）**、**`total = 389.15 GB`（`-34.9%`）**、`1.2507 TB/s`（`58.17%` of `2.15 TB/s`）。
+  - **2MP 3:4**：`mme_active = 79.15%`（`505.44 / 638.58 ms`，`tpc_excl = 117.70 ms = 18.43%`、`EDMA` 外露 `5.93 ms`）；BMON（`32` 端口, `full_capture=True`）：`read = 639.79 GB`、`write = 260.39 GB`、`total = 900.18 GB`、**`1.4089 TB/s`**（`65.53%` of `2.15 TB/s`）。
+  - **3MP 9:16**：`mme_active = 81.66%`（`927.63 / 1,135.96 ms`，`tpc_excl = 16.49%`）。
+- **目视画质与动态稳定性**：`phase3_1mp/2mp/3mp` 发丝、衣褶、散焦、肤理锐利无伪影与 `NaN`，`3MP` 与 `phase2_3mp.png` 高度一致；`prompt_len_test`（`128/384/512/804`）全部 `finite=True`，**`0` 条 `recompile_limit` / `batch_as_strided` 告警**。
+- **线上 `8189` 端到端与回归验证**（状态：`accepted_committed`，备份 `deploy-backups/pre-krea2-phase3-20261220`）：
+  - **1MP 9:16**：冷启 `exec = 23.605 s`（`wall = 24.080 s`）；3×热态中位 **`exec = 3.163 s`（`wall = 3.287 s`，较线上基线 `45.43 s` 提速 `14.36×`，较 Phase 2 `4.124 s` / 用户实测 `4.14 s` 快 `1.31×`）**；`/free` 重载 A/A **`MAE = 0.0, max_abs = 0.0, PSNR = inf, prompt_text_match = True`**。
+  - **2MP 3:4 (`1224×1632`)**：冷启 `exec = 7.734 s`，热态 **`exec = 6.266 s`**（`wall = 6.694 s`，较线上基线 `57.31 s` **`9.15×`**，DiT 单独 `10.55×`）。
+  - **2MP 9:16 (`1088×1928`)**：冷启 `exec = 7.707 s`，热态 **`exec = 6.387 s`**（较用户截图 `10.71 s` 快 **`1.68×`**）。
+  - **3MP 9:16 (`1328×2368`)**：冷启 `exec = 12.476 s`，热态 **`exec = 10.606 s`**（较用户截图 `18.94 s` 快 **`1.79×`**）。
+  - **四项回归烟雾（均 HTTP 200 合法 PNG）**：`krea2_turbo_fp8_scaled` `exec = 8.789 s`、`redcraft23_int8` `exec = 31.072 s`、`qwen21_fp8_pe_mtp` `exec = 76.897 s`、`moss_sft_bf16`（4 步）`exec = 61.041 s`。新鲜 `logs/hpu.log` **0 条错误 / `recompile_limit` / `batch_as_strided` / `NaN`**。
+
+> Phase 3 已于 2026-12-20 通过人工验收并提交（`ComfyUI-Gaudi` **`fdcb24fb5ed4970fb41d4b9871a2dc3ea90c824c`**，未推送）。
