@@ -3,7 +3,8 @@
   "status": "accepted_committed",
   "deployment_mode": "docker_compose",
   "bare_metal_stopped": true,
-  "comfyui_gaudi_commit": "71e27578a53918269ba951a1b08c2ad058c2b757",
+  "comfyui_gaudi_commit": "c800dc8ab5eb96dbaef08acf74a9ad1c84c5f522",
+  "initial_docker_compose_commit": "71e27578a53918269ba951a1b08c2ad058c2b757",
   "phase4_commit": "b0f042ad8ee2d563bb6bd9333f2b5686d7a551d6",
   "pre_rebase_branch_commit": "11dcfcc65520e6bb50a791fa98441ee6b27003ae",
   "docker_image": {
@@ -14,8 +15,8 @@
       "v0.49.0-gaudi2-1.24.2",
       "latest"
     ],
-    "image_id": "a4673f324fbd",
-    "digest": "sha256:aff65dc4334c6968d1a731341fa50edc4cd8791c45ed6158458dc63cd1874ac3",
+    "image_id": "c03ad953efa0",
+    "digest": "sha256:d70986a0ac4960f73731cdc371d866721263c06b5140e33427ccae0e274200b4",
     "size": "6.35GB",
     "architecture": "amd64",
     "pypi_index_url": "https://mirrors.cloud.tencent.com/pypi/simple",
@@ -32,9 +33,11 @@
   },
   "runtime_isolation": {
     "device_mounts": ["/dev/accel:/dev/accel", "/dev/infiniband:/dev/infiniband"],
-    "shm_size": "16gb",
-    "ipc_host": false,
-    "host_dev_shm_container_leak": false,
+    "ipc_mode": "host",
+    "container_user": "1000:1000",
+    "host_dev_shm_mem_usage_owner": "1000:1000",
+    "habana_logs_redirected": "/cache/comfyui-gaudi/habana_logs/",
+    "host_dev_shm_root_leak": false,
     "persist_venv": "/cache/comfyui-gaudi/venv (--system-site-packages --without-pip)",
     "custom_node_reqs_sync": {
       "strategy": "standalone uv with dynamic exclude-dependencies for 143 base-image packages",
@@ -89,11 +92,22 @@
       "system_stats_http": 200,
       "v1_models_http": 200
     },
-    "hl_smi_note": "With direct /dev/accel passthrough (no habana-container-runtime), Synapse enumerated both devices (hpu:0, hpu:1) and allocated on physical module_id=6 (index=1, 98304 MiB reserved cache), leaving module_id=7 (index=0) idle at 768 MiB; HABANA_VISIBLE_MODULES=7 in .env is not enforced by direct device passthrough alone."
+    "hl_smi_fix_verification": {
+      "root_cause": "Isolated container /dev/shm hid live /dev/shm/mem_usage_accel1 from host hl-smi, causing fallback to kernel pool 98304 MiB (100%); switching to ipc: host + non-root UID 1000:1000 (and making HABANA_LOGS writable by clearing pre-created root logs and redirecting to cache_root/habana_logs/) restored accurate reporting with zero root-owned /dev/shm files.",
+      "uid1000_krea2_1mp_cold": { "wall_s": 22.357, "exec_s": 21.951 },
+      "uid1000_krea2_1mp_warm": { "wall_s": 3.19, "exec_s": 3.01 },
+      "host_hl_smi_aip1_used_mib": 19338,
+      "host_hl_smi_aip1_total_mib": 98304,
+      "host_hl_smi_aip1_pct": 19,
+      "host_hl_smi_process_mib": 18570,
+      "host_hl_smi_aip0_used_mib": 768,
+      "new_png_owner": "1000:1000"
+    },
+    "hl_smi_note": "With direct /dev/accel passthrough (no habana-container-runtime), Synapse enumerated both devices (hpu:0, hpu:1) and allocated on physical module_id=6 (index=1), leaving module_id=7 (index=0) idle at 768 MiB; HABANA_VISIBLE_MODULES=7 in .env is not enforced by direct device passthrough alone."
   },
   "server_sync": {
     "server_dir": "<SERVER_HOME>/ComfyUI-Gaudi",
-    "server_head": "71e27578a53918269ba951a1b08c2ad058c2b757",
+    "server_head": "c800dc8ab5eb96dbaef08acf74a9ad1c84c5f522",
     "branch": "master",
     "git_status_clean": true,
     "pre_rebase_branch_preserved": true,

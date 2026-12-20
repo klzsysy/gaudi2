@@ -28,7 +28,7 @@
 
 ### 2.1 Docker Compose 服务（当前线上运行方式）
 
-自 `71e27578`（ComfyUI `v0.49.0`）起，线上 `:8189` 默认通过 Docker Compose 运行，裸跑 `./start-hpu.sh` 已停止。镜像为 `docker.io/klzsysy/comfyui-gaudi:{v0.49.0,v0.49.0-gaudi2-1.24.2,latest}`（预编 **33 枚** TPC-C 内核，直接挂载 `/dev/accel` 与 `/dev/infiniband`，使用独立 `shm_size: 16gb` 隔离容器 `/dev/shm`，避免 root 属主 `mem_usage_accel*` 泄漏至宿主机）。验证证据见 [docker-compose-v0.49.0-2026-12-20.json](evidence/docker-compose-v0.49.0-2026-12-20.json)。
+自 `71e27578`（`c800dc8a` 修复宿主机 `hl-smi` 100% 误报，ComfyUI `v0.49.0`）起，线上 `:8189` 默认通过 Docker Compose 运行，裸跑 `./start-hpu.sh` 已停止。镜像为 `docker.io/klzsysy/comfyui-gaudi:{v0.49.0,v0.49.0-gaudi2-1.24.2,latest}`（预编 **33 枚** TPC-C 内核，直接挂载 `/dev/accel` 与 `/dev/infiniband`），采用 **`ipc: host` + 非 root `user: 1000:1000`**（`COMFYUI_UID`/`COMFYUI_GID`）：既让宿主机 `hl-smi` 实时读取 `/dev/shm/mem_usage_accel*` 真实显存与进程 PID（避免回退 `98304 MiB / 100%`），又保证 `/dev/shm`、`output/`、`user/` 均为非 root 属主（规避 `fs.protected_regular>=1` 权限错误），并将 `HABANA_LOGS` 重定向至可写缓存目录。验证证据见 [docker-compose-v0.49.0-2026-12-20.json](evidence/docker-compose-v0.49.0-2026-12-20.json)。
 
 ```bash
 source comfyui-hpu/deployment/gaudi.env
