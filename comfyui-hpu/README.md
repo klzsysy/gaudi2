@@ -44,6 +44,7 @@
 | [DiT Attention 数据流与精度](optimization/ATTENTION.md) | BF16/FP8 Attention 演进（D1、D2 方案 A、MOSS RMW 1B/`expmax`、Qwen BF16/FP8 多块 Flash-RMW）、精度与淘汰候选 |
 | [Qwen-Image 2.1 DiT 优化与基准](optimization/QWEN21_DIT.md) | BF16 与 FP8 DiT 1MP–5MP 全分辨率耗时/BMON/显存/PSNR、D2 撤回复盘与方案 A/B、Phase-2/3 筛选及整图 7 阶段审计 |
 | [MOSS DiT 优化与基准](optimization/MOSS_DIT.md) | SFT BF16、Moody V4.1 与 V5.5 FP8 全代际数据、5 处 Graph Break 根因、P0/P1 TPC 演进与 RTX 5090 参考 |
+| [Krea2 DiT 优化计划与基准](optimization/KREA2_DIT.md) | `redcraftKrea2RedMix3.0-fp8-scaled` 瓶颈剖析（`int64` LUT 灾难占 82%）、6 阶段 `10×+` 路线图与 Phase 0–2 实测记录 |
 | [文本量化、权重格式与 INT8 核验](optimization/TEXT_PRECISION.md) | INT8 ConvRot/BF16/FP8/W4A8 格式对比、FP32 直转 FP8、小 M 带宽微基准与原生 INT8 MME 阴性终止证据 |
 | [文本解码、GDN 递推与 MTP 投机](optimization/TEXT_DECODE_MTP.md) | 单 token 带宽根因消融、GDN 从并行递推到 4×16 打包 TPC、55s 动态容量修复、MTP M0–M3 13 核与 8 步片上批量环 |
 | [Wan 2.2 / Qwen2.1 VAE 优化](optimization/VAE_WAN22.md) | 消除 `DupUp3D` 8D 置换、2 枚 0-VLM TPC 核、512²–4MP 编解码耗时、BMON 降写 78% 与 FP32 PSNR 提升 |

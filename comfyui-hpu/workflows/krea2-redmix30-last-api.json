@@ -1,0 +1,356 @@
+{
+  "29": {
+    "inputs": {
+      "filename_prefix": "Krea2_turbo",
+      "images": [
+        "54",
+        0
+      ]
+    },
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "保存图像",
+      "cnr_id": "comfy-core",
+      "ver": "0.25.0"
+    }
+  },
+  "49": {
+    "inputs": {
+      "aspect_ratio": "9:16 (Portrait Widescreen)",
+      "megapixels": 1.0,
+      "multiple": 8
+    },
+    "class_type": "ResolutionSelector",
+    "_meta": {
+      "title": "分辨率选择器",
+      "cnr_id": "comfy-core",
+      "ver": "0.25.0"
+    }
+  },
+  "51": {
+    "inputs": {
+      "text": [
+        "70",
+        0
+      ],
+      "clip": [
+        "56",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "CLIP文本编码",
+      "cnr_id": "comfy-core",
+      "ver": "0.25.0"
+    }
+  },
+  "52": {
+    "inputs": {
+      "width": [
+        "49",
+        0
+      ],
+      "height": [
+        "49",
+        1
+      ],
+      "batch_size": 1
+    },
+    "class_type": "EmptyLatentImage",
+    "_meta": {
+      "title": "空Latent图像",
+      "cnr_id": "comfy-core",
+      "ver": "0.25.0"
+    }
+  },
+  "53": {
+    "inputs": {
+      "seed": 885409751504024,
+      "steps": 8,
+      "cfg": 1.0,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 1.0,
+      "model": [
+        "66",
+        0
+      ],
+      "positive": [
+        "51",
+        0
+      ],
+      "negative": [
+        "58",
+        0
+      ],
+      "latent_image": [
+        "52",
+        0
+      ]
+    },
+    "class_type": "KSampler",
+    "_meta": {
+      "title": "K采样器",
+      "cnr_id": "comfy-core",
+      "ver": "0.25.0"
+    }
+  },
+  "54": {
+    "inputs": {
+      "samples": [
+        "53",
+        0
+      ],
+      "vae": [
+        "57",
+        0
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "VAE解码",
+      "cnr_id": "comfy-core",
+      "ver": "0.25.0"
+    }
+  },
+  "55": {
+    "inputs": {
+      "unet_name": "krea2/redcraftKrea2RedMix3.0-fp8-scaled-ComfyUI.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "UNet加载器",
+      "cnr_id": "comfy-core",
+      "ver": "0.25.0"
+    }
+  },
+  "56": {
+    "inputs": {
+      "clip_name": "qwen3vl_4b_fp8_scaled.safetensors",
+      "type": "krea2",
+      "device": "default"
+    },
+    "class_type": "CLIPLoader",
+    "_meta": {
+      "title": "加载CLIP",
+      "cnr_id": "comfy-core",
+      "ver": "0.25.0"
+    }
+  },
+  "57": {
+    "inputs": {
+      "vae_name": "qwen_image_vae.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "加载VAE",
+      "cnr_id": "comfy-core",
+      "ver": "0.25.0"
+    }
+  },
+  "58": {
+    "inputs": {
+      "conditioning": [
+        "51",
+        0
+      ]
+    },
+    "class_type": "ConditioningZeroOut",
+    "_meta": {
+      "title": "条件零化",
+      "cnr_id": "comfy-core",
+      "ver": "0.25.0"
+    }
+  },
+  "60": {
+    "inputs": {
+      "prompt": [
+        "61",
+        0
+      ],
+      "max_length": 4096,
+      "sampling_mode": "on",
+      "sampling_mode.temperature": 0.7,
+      "sampling_mode.top_k": 64,
+      "sampling_mode.top_p": 0.95,
+      "sampling_mode.min_p": 0.05,
+      "sampling_mode.repetition_penalty": 1.05,
+      "sampling_mode.seed": 0,
+      "sampling_mode.presence_penalty": 0.0,
+      "thinking": true,
+      "use_default_template": true,
+      "mtp": "auto",
+      "clip": [
+        "56",
+        0
+      ]
+    },
+    "class_type": "TextGenerate",
+    "_meta": {
+      "title": "生成文本（已弃用）",
+      "cnr_id": "comfy-core",
+      "ver": "0.25.0"
+    }
+  },
+  "61": {
+    "inputs": {
+      "string_a": [
+        "62",
+        0
+      ],
+      "string_b": [
+        "63",
+        0
+      ],
+      "delimiter": ""
+    },
+    "class_type": "StringConcatenate",
+    "_meta": {
+      "title": "连接",
+      "cnr_id": "comfy-core",
+      "ver": "0.25.0"
+    }
+  },
+  "62": {
+    "inputs": {
+      "value": "You are an expert prompt engineer for text-to-image models. Your task is to expand the user's prompt into a highly effective image-generation prompt.\n\nThink step by step about the request before writing the answer:\n- What is the subject and mood?\n- What visual styles, mediums, and lighting options would fit? Consider two or three alternatives and pick the one that best serves the caption.\n- What composition, framing, and grounded details will help the text-to-image model?\n\nThen output a single expanded prompt paragraph.\n\nFollow these rules strictly:\n1. **Faithfulness First:** Preserve all original subjects, actions, colors, and spatial relationships. Do not add new objects, props, characters, or animals unless the user clearly implies them.\n2. **Practical T2I Structure:** Write a prompt that a text-to-image model can parse cleanly. Group subjects with their own attributes and actions. Use grounded phrasing for poses, interactions, and spatial layout.\n3. **Style Planning Stays Internal:** Use your internal reasoning to choose style, medium, framing, and lighting. Do not emit planning tags or wrappers in the visible answer body.\n4. **Text Rendering:** If the user requests visible text, quotes, labels, or typography, specify the exact text clearly and wrap requested words in quotes.\n5. **Avoid Over-Specification:** Do not invent highly specific clothing, colors, materials, or scene details unless the input supports them.\n6. **Structure:** Write one cohesive paragraph after the thinking block. No bullets, JSON, or markdown.\n7. **Respect Existing Detail:** If the user's prompt is already detailed, lightly polish and finalize rather than heavily expanding — preserve their phrasing and direction.\n8. **Respect the Human Form:** Treat depictions of people with dignity. Assume clothing covers genitals and intimate anatomy.\n9. **Preserve User Medium:** When the user explicitly requests a medium (e.g. \"photo of\", \"photograph of\", \"illustration of\", \"painting of\", \"sketch of\", \"3D render of\"), honor it. Do not pivot to a different medium to avoid difficulty — match the user's stated intent.\n\nUser's Input:\n\n"
+    },
+    "class_type": "PrimitiveStringMultiline",
+    "_meta": {
+      "title": "Text String (System Prompt)",
+      "cnr_id": "comfy-core",
+      "ver": "0.25.0"
+    }
+  },
+  "63": {
+    "inputs": {
+      "value": "小龙女，成年绝色女性，真人写实胶片摄影。近景湿苔软绿、散落白色落花虚化，中景清晰呈现安睡的小龙女、粗麻绳绳索、剑鞘与层层合围垂落的裙幅，古墓洞口外远山与水杉由近至远逐级退开，四周点缀盛放的白色山花。\n面部与妆容｜画面年龄约 21 岁，仙女脸，窄鹅蛋脸，线条流畅柔和，自然下颌骨，骨相精致绝美，黑杏长眼轻阖，眼型纤长优美，神态安宁清冷，唇形薄而端正饱满。肤色白皙无瑕，柔润通透如细瓷，面中饱满平整，立体含蓄。眉眼轮廓干净舒展，眼睑柔和，妆面极淡几乎伪素颜，唇色浅淡清润；面部保留写实极细肤理，细微绒毛可见，眼睫、唇纹清晰，肤质保留自然细微纹理。面容为原创艺术演绎，清冷绝色，辨识度高，拒绝网红锥子脸。\n明眸与唇齿｜双眼轻闭安睡，睫毛纤长浓密自然垂落，唇色清润如薄染淡朱。唇面有自然细纹与温润血色，上下唇交界清晰，神情沉静安然。\n身形与体态｜身形挺拔柔长，胸腰线条舒展柔和，优雅斜卧在粗麻绳绳索之上，重心稳定潇洒，单手曲起垫在头下，另一手自然轻放在腹前身上，四肢舒展松弛，脊线顺直。头身约 1:7.5，以服装剪裁、肩腰比例和睡姿自然显出体积，足位完整可辨。\n发饰、发型与道具｜无任何首饰发簪，不佩戴任何头饰；发量丰厚浓密，乌黑有光泽，精致古风半披发型，发丝层次丰富，一部分规整盘束，大量长发自然垂落散开，发丝蓬松有空气感，风拂过有几缕碎发轻扬。武侠成人角色取雪白宋风，交领绢衫两襟相合，外搭窄缘长衣与浅月青织绢长裙，裙幅宽大松垂，浅月青裙外覆透光双层绡尾，层层叠叠、仙气飘飘；灰白软履半掩于裙裾之下。朴素长木剑鞘斜靠在绳索一旁，古剑长鞘不挂夸张珠宝。保留当前造型的衣领结构、闭合方式、织料肌理及边饰尺度；根据各层面料本身的厚度与垂度呈现体积，睡姿受力位置衣褶自然弯折，轻纱随姿态舒展。\n服装配色与层次｜轻盈飘逸。雪白、浅月青与银白。长裙月青极浅，白衣在古墓洞口的冷暖交界层层发亮，剑鞘只保留旧木色。用清透的相邻色、柔和的高低明度层次和有空气间隙的衣褶表现飘逸，衣襟与里层保持原有织料和覆盖。\n天气、氛围物与动态｜雨止洞口侧风轻轻拂动，发丝与外层轻纱缓缓扬起，内层厚衣垂坠稳重，山花花瓣随风轻微浮动，远山薄雾缓缓抬升。将风或气流的作用区分为轻薄边缘的快速偏移与内层衣料稍迟的回落。凝住安睡的面部姿态，环境粒子只保留自然的局部动势。\n电影级布光与配色｜洞口柔白柔光漫洒，轻轻笼罩面部与身躯，湿苔冷调反光补暗部，白衣、轻纱保有丰富中间层次。人物面部是画面柔和高光中心。以有方向的宽软主光塑造面部柔和轮廓，低强度补光保留颧骨和眼窝的明暗起伏，窄边光勾出发丝、纱衣边缘。若空气使体积光可见，束心靠近脸侧，光脊在面部附近柔化。服装主色、材质点睛色与背景色保持清楚层级，背景饱和度随距离递减。\n强烈景深与胶片质感｜贴近镜头的湿苔、前景落花自然光学散焦，中景安睡的人脸、手部、衣料、绳索清楚锐利，远处远山、水杉、薄雾随空气透视逐层减弱反差。以实景电影摄影呈现细微均匀的胶片颗粒、柔和的高光滚降和完整暗部层次，肤色自然；纱绡、绢布、木剑鞘、湿石保留细腻纹理。"
+    },
+    "class_type": "PrimitiveStringMultiline",
+    "_meta": {
+      "title": "Text String (User Prompt)",
+      "cnr_id": "comfy-core",
+      "ver": "0.25.0"
+    }
+  },
+  "64": {
+    "inputs": {
+      "source": [
+        "65",
+        0
+      ]
+    },
+    "class_type": "PreviewAny",
+    "_meta": {
+      "title": "预览任意",
+      "cnr_id": "comfy-core",
+      "ver": "0.25.0"
+    }
+  },
+  "65": {
+    "inputs": {
+      "switch": [
+        "68",
+        0
+      ],
+      "on_false": [
+        "63",
+        0
+      ],
+      "on_true": [
+        "60",
+        0
+      ]
+    },
+    "class_type": "ComfySwitchNode",
+    "_meta": {
+      "title": "切换",
+      "cnr_id": "comfy-core",
+      "ver": "0.25.0"
+    }
+  },
+  "66": {
+    "inputs": {
+      "switch": [
+        "67",
+        0
+      ],
+      "on_false": [
+        "55",
+        0
+      ],
+      "on_true": [
+        "55",
+        0
+      ]
+    },
+    "class_type": "ComfySwitchNode",
+    "_meta": {
+      "title": "Switch (Model)",
+      "cnr_id": "comfy-core",
+      "ver": "0.25.0"
+    }
+  },
+  "67": {
+    "inputs": {
+      "value": false
+    },
+    "class_type": "PrimitiveBoolean",
+    "_meta": {
+      "title": "Boolean (Enable LoRA?)",
+      "cnr_id": "comfy-core",
+      "ver": "0.25.0"
+    }
+  },
+  "68": {
+    "inputs": {
+      "value": true
+    },
+    "class_type": "PrimitiveBoolean",
+    "_meta": {
+      "title": "Boolean (Refine Prompt?)",
+      "cnr_id": "comfy-core",
+      "ver": "0.25.0"
+    }
+  },
+  "69": {
+    "inputs": {
+      "string_a": [
+        "64",
+        0
+      ],
+      "string_b": "muted minimalist sketch style",
+      "delimiter": ", "
+    },
+    "class_type": "StringConcatenate",
+    "_meta": {
+      "title": "Concatenate Text (LoRA Trigger Word)",
+      "cnr_id": "comfy-core",
+      "ver": "0.25.0"
+    }
+  },
+  "70": {
+    "inputs": {
+      "switch": [
+        "67",
+        0
+      ],
+      "on_false": [
+        "64",
+        0
+      ],
+      "on_true": [
+        "69",
+        0
+      ]
+    },
+    "class_type": "ComfySwitchNode",
+    "_meta": {
+      "title": "切换",
+      "cnr_id": "comfy-core",
+      "ver": "0.25.0"
+    }
+  }
+}
