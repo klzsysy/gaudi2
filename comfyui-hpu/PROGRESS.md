@@ -1,6 +1,6 @@
 # 当前状态、优化里程碑与后续方向
 
-更新于 2026-12-20（Asia/Shanghai）。本文件汇总线上已验收状态、待验收部署、历次关键优化里程碑，以及面向后续优化的剩余机会与失败候选重测条件。
+更新于 2026-12-21（Asia/Shanghai）。本文件汇总线上已验收状态、待验收部署、历次关键优化里程碑，以及面向后续优化的剩余机会与失败候选重测条件。
 
 ---
 
@@ -9,15 +9,33 @@
 | 项目 | 当前值 |
 |---|---|
 | 线上服务与目录 | `$COMFYUI_URL`（`http://<COMFYUI_HOST>:8189`，配置见本地 `deployment/gaudi.env`）· **Docker Compose (`comfyui-gaudi`, healthy)** · 代码同步目录 `<SERVER_HOME>/ComfyUI-Gaudi`（已转为干净 git 仓库与本地 `HEAD` 一致；裸跑已停止；原始 `<SERVER_HOME>/ComfyUI` 只读） |
-| 基线产品提交 | **`c800dc8ab5eb96dbaef08acf74a9ad1c84c5f522`**（Docker `ipc: host` + 非 root `hl-smi` 显存修复；Docker Compose 首版 `71e27578`；Krea2 Phase 4 `b0f042ad`；Phase 3 `fdcb24fb`；Phase 1–2 `779e9cb7`；上游 `v0.49.0` Rebase `8146e949`，回滚分支 `pre-rebase-11dcfcc6`） |
-| 当前部署状态 | **`accepted_committed`**（Docker 镜像 `docker.io/klzsysy/comfyui-gaudi:{v0.49.0,v0.49.0-gaudi2-1.24.2,latest}` 已推送至内部暂存仓与 Docker Hub 并在线运行验证通过，裸跑服务已停） |
+| 基线产品提交 | **`5ae22785b5e0fb6b94e3a33ad8d5d885baf35fc9`**（多格式 Krea2 FP8 自动晋升/转码 + 离线转换脚本；已发布 `docker.io/klzsysy/comfyui-gaudi:{v0.49.0,v0.49.0-gaudi2-1.24.2,latest}`，`digest: sha256:97ab783fb4a1b52854d257bc3f063e7b31b44902f64c424c779349cd6bf0c608`） |
+| 当前部署状态 | **`accepted_committed`**（已通过人工验收、推送 Docker Hub 与 GitHub，服务器 `<SERVER_HOME>/ComfyUI-Gaudi` 已同步且线上 `:8189` 运行公开 Docker Compose 镜像） |
 | 备份目录（服务端） | `<SERVER_HOME>/gaudi2/comfyui-hpu/deploy-backups/pre-krea2-phase4-20261220`（另有 `pre-krea2-phase3-20261220`、`pre-krea2-phase2-20261220`、`pre-rebase-11dcfcc6-20261220` 及 `cleanup-backup-20261220`） |
 | 运行环境 | 双卡 Gaudi2 HL-225、Docker `28.1.1` / Compose `v2.35.1`、Habana `1.24.2`（Ubuntu 24.04 基础镜像）、Python `3.12.3`、Habana torch `2.13.0a0+git2469d18`、torchvision `0.28.0+cpu`、eager、`comfy-kitchen 0.2.44`、`comfy-aimdo 0.6.2`、`frontend 1.62.3` |
 | 生产 TPC-C 算子库 | **33 核**（13 Qwen3.5 PE/MTP + 2 Qwen3-VL 解码 + 1 Qwen BF16 expmax + 6 MOSS FP8 + 2 Wan VAE + 5 Qwen FP8 DiT + 4 Krea2 FP8 DiT），`./init-hpu.sh` 编译、`./start-hpu.sh` 仅校验 |
 | 自动化回归 | `build_qwen35_tpc.py --check` PASS，`scripts.gaudi.smoke` PASS，双卡并行全量 HPU 单元测试 **`641 passed, 0 failed`**（含 55 项 Krea2 单测、7 段 Phase 4 编译区 `graph_break_count == 0`） |
 | 默认 UI 工作流 | `Qwen-Image-2.1-Turbo-FP8-PE-MTP-HPU.json`（自动启用 Phase-3）；`qwen_image_2_1/image_qwen_image_2_1_turbo_t2i.json`；`Qwen3-VL-8B`（FP8 & BF16）作为 `TextGenerate` PE 或 CLIP 编码自动走 HPU 加速；Krea2 FP8（`redcraftKrea2RedMix3.0` / `krea2_turbo_fp8_scaled`）自动启用 Phase 4 |
 
-### 1.1 最新验收交付记录（Krea2 FP8 DiT Phase 4：4 枚定制 Gaudi2 TPC-C 内核 + 跨块残差链，提交 `b0f042ad`）
+### 1.0 最新验收交付记录（多格式 Krea2 FP8 自动晋升 / 转码 + 离线转换脚本，提交 `5ae22785`）
+
+- **状态**：`accepted_committed`（已于 2026-12-21 通过人工验收并提交推送；基线 `c800dc8ab5eb96dbaef08acf74a9ad1c84c5f522` → 产品提交 **`5ae22785b5e0fb6b94e3a33ad8d5d885baf35fc9`**；Docker Hub `docker.io/klzsysy/comfyui-gaudi:{v0.49.0,v0.49.0-gaudi2-1.24.2,latest}` digest `sha256:97ab783fb4a1b52854d257bc3f063e7b31b44902f64c424c779349cd6bf0c608`；详情见 [KREA2_DIT.md](optimization/KREA2_DIT.md) §4.7，证据见 [krea2-multiformat-fp8-2026-12-20.json](evidence/krea2-multiformat-fp8-2026-12-20.json)）
+- **核心改动**：
+  - `comfy/quant_ops.py` & `comfy/ops.py`：C/OpenMP 字节 LUT 算子（`hpu_e4m3_pow2_scale_for_gaudi2`、`hpu_int8_to_e4m3_direct`）+ FP8 `weight_scale` 规范化。
+  - `comfy/ldm/krea2/hpu.py` & `comfy/sd.py`：`prepare_krea2_hpu_fp8_state_dict` 自动将无缩放裸 FP8 无损 2 的幂晋升、普通标量 INT8 直接 LUT、ConvRot INT8（内联/metadata）经 HPU FP32 逆 Hadamard 旋转转码至原生 HPU FP8（非块层转 BF16），保留 `COMFY_HPU_KREA2_DISABLE_INT8_TO_FP8=1` 回退开关。
+  - `scripts/gaudi/convert_krea2_fp8.py` & `README.md`：新增便携离线转换脚本；`README.md` 简化为泛指 `Krea2 FP8`（不含具体模型文件名）。
+  - `tests-unit/comfy_test/hpu_krea2_fp8_test.py`：新增 6 项测试（`61/61` Krea2 + `25/25` FP8 通过；其余 `654/655` 通过，仅裸机 `test_hpu_init_and_start_scripts_separation` 因容器无 `ensurepip`/`python3.12-venv` 跳过/失败）。
+- **实测结果（1MP / 2MP 热态，`8` 步）**：参考 `redcraftKrea2RedMix3.0` **`3.04 / 6.16 s`**（`MAE=0.0`）；`darkBeast...KREA2FP8` `12.79 →` **`3.04 s`**（**`4.21×`**, 显存 `36,380 → 21,445 MiB`, 2MP **`6.18 s`**, `PSNR=20.79 dB`）；`moodyKrea2Mix_v50` `13.63 →` **`2.97 s`**（**`4.59×`**, 2MP **`6.06 s`**, `PSNR=19.07 dB`）；`redcraft23...2Krea2Edition` `14.11 →` **`3.01 s`**（**`4.69×`**, 2MP **`6.16 s`**, `PSNR=20.07 dB`）；`redcraft23...30Krea2` `14.20 →` **`3.06 s`**（**`4.64×`**, 2MP **`6.17 s`**, `PSNR=30.50 dB`, `/free` 重载 A/A `MAE=0.0`）。4 组并排图目视检查无伪影。回归 `krea2_turbo_fp8_scaled` `3.05 s`、`qwen21` OK、`moss_sft_bf16`（25 步）OK。
+- **已提交与同步文件 SHA256**（`ComfyUI-Gaudi`）：
+  - `README.md`: `b97b2a802f0067bc8187eb98b903b4fafc0cc97bf331943d7eb59136566a9911`
+  - `comfy/quant_ops.py`: `3a0fe994d693a88650c3621a11104932207d15aa2b574177edf2806adb6aa06c`
+  - `comfy/ops.py`: `92e21c10f1c19aefb3665d36d61f00c31b359357de14204d69c78762085e460f`
+  - `comfy/ldm/krea2/hpu.py`: `ef808d2206572095ee51ae4464182696399e03fdac91b28a37dfed7034c8af95`
+  - `comfy/sd.py`: `bc6ec4310fdbb3595f1a921bce62ed6350caff84d5a71a6b83d85c90577685e5`
+  - `scripts/gaudi/convert_krea2_fp8.py`: `7bfac8e20e0c5e1684396516a11052104ccb62665a8518d81dc3fb11cec860c0`
+  - `tests-unit/comfy_test/hpu_krea2_fp8_test.py`: `849e935fbd55976fe70b2c3f992a65914047bd794f708d3a2380e2107cd3d230`
+
+### 1.1 上一轮验收交付记录（Krea2 FP8 DiT Phase 4：4 枚定制 Gaudi2 TPC-C 内核 + 跨块残差链，提交 `b0f042ad`）
 
 - **状态**：`accepted_committed`（已于 2026-12-20 通过人工验收并提交，未推送；经 5 组 P0 vs P4 多分辨率对比人工目视确认及 25 步原生 MOSS SFT 复验通过；基线提交 `fdcb24fb5ed4970fb41d4b9871a2dc3ea90c824c` → 产品提交 **`b0f042ad8ee2d563bb6bd9333f2b5686d7a551d6`**，专题详情见 [KREA2_DIT.md](optimization/KREA2_DIT.md) §4.6 与 [GAUDI2_KERNEL_PLAYBOOK.md](optimization/GAUDI2_KERNEL_PLAYBOOK.md) §1.5）
 - **核心改动**：

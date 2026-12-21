@@ -110,6 +110,11 @@ cat .run/deployed-version
 ### 3.3 权重 FP8 转换命令（在 `<SERVER_HOME>/ComfyUI-Gaudi` 执行）
 转换脚本自带原子发布与覆盖保护（目标存在时拒绝覆盖）：
 ```bash
+# Krea2 DiT（BF16 / 裸 FP8 / INT8 / INT8 ConvRot -> Gaudi2 安全 FP8 E4M3）
+.venv/bin/python -m scripts.gaudi.convert_krea2_fp8 \
+  models/diffusion_models/krea2/<src_krea2.safetensors> \
+  models/diffusion_models/krea2/<dst_krea2_fp8.safetensors>
+
 # Qwen-Image 2.1 DiT BF16 -> FP8 E4M3（安全范围 224）
 .venv/bin/python -m scripts.gaudi.convert_qwen21_fp8 \
   models/diffusion_models/qwen_image_2.1_turbo_bf16.safetensors \

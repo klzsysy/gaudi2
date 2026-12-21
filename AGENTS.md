@@ -12,6 +12,8 @@ Unless the user explicitly specifies otherwise, apply this workflow to optimizat
 4. Wait for the user's explicit confirmation that human acceptance has passed. If revisions are requested, update, validate, stage, and redeploy the changes for another review.
 5. Commit the accepted task changes in both repositories only after that confirmation. Creating or amending commits before human acceptance requires an explicit exception from the user.
 
+- **Testing vs. final Docker acceptance**: Automated tests, benchmarks, profiling, and intermediate validation may use the server's **bare-metal environment** (`$SERVER_COMFYUI_GAUDI` with `.venv`, `./init-hpu.sh`, `./start-hpu.sh`, and `pytest`; stop the Docker service first when sharing an HPU card) for faster iteration. Before final human acceptance, build and verify the **Docker image** (push to internal staging first, then Docker Hub after acceptance) and run final end-to-end validation on the live Docker Compose service (`:8189`), leaving bare-metal stopped (`./stop-hpu.sh`) and Docker Compose running. Ensure **both the bare-metal environment and the Docker environment remain functional** (no bare-metal-only or Docker-only regressions).
+
 Identify a pending deployment using its baseline commit, staged diff or snapshot, and deployed file hashes. Record its status as deployed and awaiting human acceptance. The detailed workflow is in `comfyui-hpu/optimization/MEASUREMENT.md`.
 
 ## Repository and server boundaries

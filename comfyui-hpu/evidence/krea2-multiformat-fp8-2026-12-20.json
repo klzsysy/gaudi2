@@ -1,0 +1,117 @@
+{
+  "date": "2026-12-20",
+  "accepted_date": "2026-12-21",
+  "status": "accepted_committed",
+  "baseline_commit": "c800dc8ab5eb96dbaef08acf74a9ad1c84c5f522",
+  "commit": "5ae22785b5e0fb6b94e3a33ad8d5d885baf35fc9",
+  "docker_hub_tags": [
+    "docker.io/klzsysy/comfyui-gaudi:v0.49.0",
+    "docker.io/klzsysy/comfyui-gaudi:v0.49.0-gaudi2-1.24.2",
+    "docker.io/klzsysy/comfyui-gaudi:latest"
+  ],
+  "docker_hub_digest": "sha256:97ab783fb4a1b52854d257bc3f063e7b31b44902f64c424c779349cd6bf0c608",
+  "staging_image_digest": "sha256:97ab783fb4a1b52854d257bc3f063e7b31b44902f64c424c779349cd6bf0c608",
+  "hardware": "Intel Gaudi2 HL-225 (96 GiB HBM2E, Habana 1.24.2, PyTorch 2.13.0a0+git2469d18, PT_HPU_LAZY_MODE=0)",
+  "workflow": {
+    "source": "workflows/krea2-redmix30-last-api.json",
+    "refine_prompt": false,
+    "steps": 8,
+    "cfg": 1.0,
+    "sampler": "euler",
+    "scheduler": "simple",
+    "aspect_ratio": "9:16 (Portrait Widescreen)",
+    "seed_cold_and_psnr": 885409751504024,
+    "seed_warm": 885409751504025
+  },
+  "root_causes": {
+    "darkBeastINT8Convrot2_darkBeastKREA2FP8.safetensors": "Raw unscaled F8_E4M3 (430 tensors, max_abs=52.0, 40.7%-61.9% subnormals, no comfy_quant/_quantization_metadata/weight_scale); ComfyUI saw quant_config=None and upcast the full model to ~24.45 GiB BF16, bypassing HPUFP8E4M3Layout and Phase 1-4.",
+    "moodyKrea2Mix_v50.safetensors": "224 block Linears are plain int8_tensorwise (scalar F32 weight_scale), 32 txtfusion BF16; Gaudi2 MME lacks native INT8 matmul (getSupportedMmeTypes()=0x7906), so ComfyUI emulated INT8 by dequantizing every step.",
+    "redcraft23INT8INT4FP8_2Krea2Edition.safetensors": "224 block Linears are inline comfy_quant int8_tensorwise with convrot=true (groupsize=256, per-row [out, 1] weight_scale), 32 txtfusion BF16; emulated BF16 + Hadamard inverse rotation every step.",
+    "redcraft23INT8INT4FP8_30Krea2.safetensors": "262 layers via _quantization_metadata (224 blocks + 32 txtfusion + 6 non-block: last.linear, tmlp.0/2, tproj.1, txtmlp.1/3) are int8_tensorwise with convrot=true (groupsize=256, per-row [out, 1] weight_scale); emulated BF16 + Hadamard inverse rotation every step.",
+    "qknorm_outliers_consistent": "All 5 models share identical outlier blocks (blocks.0 and blocks.26, qknorm_prod > 12.0), already handled dynamically by _block_qknorm_rmw_safe."
+  },
+  "models": [
+    {
+      "name": "redcraftKrea2RedMix3.0-fp8-scaled-ComfyUI.safetensors",
+      "role": "reference",
+      "format": "scaled float8_e4m3fn (comfy_quant, 256 layers)",
+      "promotion": null,
+      "baseline_1mp": {"cold_exec_s": 9.34, "warm_exec_s": 3.01, "rate": "3.37it/s", "hlsmi_mib": 20320},
+      "optimized_1mp": {"cold_exec_s": 16.11, "warm_exec_s": 3.04, "rate": "3.33it/s", "hlsmi_mib": 20273},
+      "optimized_2mp": {"cold_exec_s": 7.27, "warm_exec_s": 6.16, "rate": "1.55it/s", "hlsmi_mib": 20382},
+      "speedup_1mp_warm": 0.99,
+      "vs_baseline_1mp": {"mae": 0.0, "rmse": 0.0, "psnr_db": null, "identical": true}
+    },
+    {
+      "name": "darkBeastINT8Convrot2_darkBeastKREA2FP8.safetensors",
+      "role": "target",
+      "format": "raw unscaled float8_e4m3fn -> lossless pow2 LUT HPU FP8",
+      "promotion": "promoted unscaled FP8 checkpoint to native HPU FP8 (256 layers, 174 aux -> bf16, 17.08s)",
+      "baseline_1mp": {"cold_exec_s": 21.46, "warm_exec_s": 12.79, "rate": "1.34s/it", "hlsmi_mib": 36380},
+      "optimized_1mp": {"cold_exec_s": 31.39, "warm_exec_s": 3.04, "rate": "3.35it/s", "hlsmi_mib": 21445},
+      "optimized_2mp": {"cold_exec_s": 6.18, "warm_exec_s": 6.18, "rate": "1.56it/s", "hlsmi_mib": 21198},
+      "speedup_1mp_warm": 4.21,
+      "vs_baseline_1mp": {"mae": 13.0411, "rmse": 23.2765, "psnr_db": 20.792, "identical": false}
+    },
+    {
+      "name": "moodyKrea2Mix_v50.safetensors",
+      "role": "target",
+      "format": "plain int8_tensorwise (scalar scale) -> direct INT8->E4M3 LUT HPU FP8",
+      "promotion": "transcoded 224 INT8 layers to native HPU FP8 (0 non-block -> bf16, device=cpu, 11.23s)",
+      "baseline_1mp": {"cold_exec_s": 51.46, "warm_exec_s": 13.63, "rate": "1.43s/it", "hlsmi_mib": 23219},
+      "optimized_1mp": {"cold_exec_s": 30.56, "warm_exec_s": 2.97, "rate": "3.38it/s", "hlsmi_mib": 20594},
+      "optimized_2mp": {"cold_exec_s": 6.06, "warm_exec_s": 6.06, "rate": "1.57it/s", "hlsmi_mib": 20746},
+      "speedup_1mp_warm": 4.59,
+      "vs_baseline_1mp": {"mae": 14.6786, "rmse": 28.3706, "psnr_db": 19.073, "identical": false}
+    },
+    {
+      "name": "redcraft23INT8INT4FP8_2Krea2Edition.safetensors",
+      "role": "target",
+      "format": "inline ConvRot int8_tensorwise (gs=256, per-row) -> HPU FP32 Hadamard->FP8",
+      "promotion": "transcoded 224 INT8 layers to native HPU FP8 (0 non-block -> bf16, device=hpu:0, 6.92s)",
+      "baseline_1mp": {"cold_exec_s": 74.43, "warm_exec_s": 14.11, "rate": "1.49s/it", "hlsmi_mib": 20507},
+      "optimized_1mp": {"cold_exec_s": 21.07, "warm_exec_s": 3.01, "rate": "3.35it/s", "hlsmi_mib": 24080},
+      "optimized_2mp": {"cold_exec_s": 6.16, "warm_exec_s": 6.16, "rate": "1.55it/s", "hlsmi_mib": 20709},
+      "speedup_1mp_warm": 4.69,
+      "vs_baseline_1mp": {"mae": 13.4484, "rmse": 25.3086, "psnr_db": 20.065, "identical": false}
+    },
+    {
+      "name": "redcraft23INT8INT4FP8_30Krea2.safetensors",
+      "role": "target",
+      "format": "metadata ConvRot int8_tensorwise (262 layers, gs=256) -> HPU FP32 Hadamard->FP8 (6 non-block -> bf16)",
+      "promotion": "transcoded 256 INT8 layers to native HPU FP8 (6 non-block -> bf16, device=hpu:0, 7.61s)",
+      "baseline_1mp": {"cold_exec_s": 33.75, "warm_exec_s": 14.20, "rate": "1.49s/it", "hlsmi_mib": 19876},
+      "optimized_1mp": {"cold_exec_s": 22.24, "warm_exec_s": 3.06, "rate": "3.32it/s", "hlsmi_mib": 21050},
+      "optimized_2mp": {"cold_exec_s": 6.18, "warm_exec_s": 6.17, "rate": "1.55it/s", "hlsmi_mib": 39926},
+      "speedup_1mp_warm": 4.64,
+      "vs_baseline_1mp": {"mae": 3.8438, "rmse": 7.6157, "psnr_db": 30.497, "identical": false},
+      "reload_aa": {"wall_s": 26.6, "mae": 0.0, "identical": true}
+    }
+  ],
+  "c_lut_microbench_100m_elems": {
+    "pow2_scale_s": 0.065,
+    "int8_direct_s": 0.006,
+    "note": "Multi-second load time on darkbeast (17.08s) and moody_v50 (11.23s) is Linux NVMe page-cache faulting, not LUT compute."
+  },
+  "unit_tests": {
+    "hpu_krea2_fp8_test": "61 passed, 0 failed (includes 6 new multi-format tests)",
+    "hpu_fp8_linear_test": "25 passed, 0 failed",
+    "remaining_hpu_and_model_management": "654 passed, 1 failed (test_hpu_init_and_start_scripts_separation requires bare-metal python3.12-venv/ensurepip absent in Ubuntu 24.04 Docker image; unrelated to Krea2)"
+  },
+  "regression_smoke": {
+    "krea2_turbo_fp8_scaled": {"cold_exec_s": 12.75, "warm_exec_s": 3.05, "hlsmi_mib": 20929},
+    "qwen21_turbo_bf16": {"wall_s": 63.319, "status": "ok"},
+    "moss_sft_bf16_512_25step": {"wall_s": 57.433, "size": [512, 512], "status": "ok"},
+    "convert_krea2_fp8_cli_help": "ok",
+    "final_hlsmi_mib": {"accel0_mod7": 768, "accel1_mod6": 20120}
+  },
+  "file_sha256": {
+    "README.md": "b97b2a802f0067bc8187eb98b903b4fafc0cc97bf331943d7eb59136566a9911",
+    "comfy/quant_ops.py": "3a0fe994d693a88650c3621a11104932207d15aa2b574177edf2806adb6aa06c",
+    "comfy/ops.py": "92e21c10f1c19aefb3665d36d61f00c31b359357de14204d69c78762085e460f",
+    "comfy/ldm/krea2/hpu.py": "ef808d2206572095ee51ae4464182696399e03fdac91b28a37dfed7034c8af95",
+    "comfy/sd.py": "bc6ec4310fdbb3595f1a921bce62ed6350caff84d5a71a6b83d85c90577685e5",
+    "scripts/gaudi/convert_krea2_fp8.py": "7bfac8e20e0c5e1684396516a11052104ccb62665a8518d81dc3fb11cec860c0",
+    "tests-unit/comfy_test/hpu_krea2_fp8_test.py": "849e935fbd55976fe70b2c3f992a65914047bd794f708d3a2380e2107cd3d230"
+  }
+}

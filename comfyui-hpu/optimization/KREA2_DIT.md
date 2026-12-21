@@ -210,3 +210,33 @@ Gaudi2 Ridge Point 为 `865 TF/s ÷ 2.45 TB/s = 353 FLOP/Byte`。禁止制造无
   - **1MP 9:16**：冷启 `exec = 22.536 s`（`wall = 22.994 s`）；3×热态中位 **`exec = 2.925 s`（`wall = 3.036 s`，较线上基线 `45.43 s` 提速 `15.53×`，较 P3 `3.163 s` 再省 `-238 ms`）**；`/free` 重载 A/A **`MAE = 0.0, max_abs = 0.0, PSNR = inf, prompt_text_match = True`**。
   - **2MP 3:4 / 2MP 9:16 / 3MP 9:16**：热态 **`exec = 5.849 s`（`9.80×` vs `57.31 s`）** / **`5.985 s`（`1.79×` vs 用户 `10.71 s`）** / **`9.996 s`（破 10 秒！`1.89×` vs 用户 `18.94 s`）**。
   - **四项回归（全 HTTP 200 合法 PNG）**：`krea2_turbo_fp8_scaled` `9.004 s`、`redcraft23_int8` `30.649 s`、`qwen21_fp8_pe_mtp` `78.704 s`、`moss_sft_bf16`（4 步）`32.148 s`。新鲜 `logs/hpu.log` **`LOG_CLEAN`**。
+
+### 4.7 多格式衍生 Krea2 模型自动晋升 / 转码至 HPU FP8（已验收提交）
+
+- **状态**：`accepted_committed`（已于 2026-12-21 通过人工验收并提交推送；基线 `c800dc8ab5eb96dbaef08acf74a9ad1c84c5f522` → 产品提交 **`5ae22785b5e0fb6b94e3a33ad8d5d885baf35fc9`**；Docker Hub `docker.io/klzsysy/comfyui-gaudi:{v0.49.0,v0.49.0-gaudi2-1.24.2,latest}` digest `sha256:97ab783fb4a1b52854d257bc3f063e7b31b44902f64c424c779349cd6bf0c608`；完整证据见 [krea2-multiformat-fp8-2026-12-20.json](../evidence/krea2-multiformat-fp8-2026-12-20.json)）。
+- **为什么同为 Krea2 衍生模型却无法共享 Phase 1–4 收益**：
+  - Phase 1–4 优化面向 `SingleStreamDiT` 架构本身，要求 block Linear 进入 `HPUFP8E4M3Layout`（与具体模型名无关）。
+  - **`darkBeastINT8Convrot2_darkBeastKREA2FP8.safetensors`**（`11.94 GiB`）：全部 430 张量为**无缩放裸 `F8_E4M3`**（`max_abs=52.0`，40.7%–61.9% 次正规数），无 `comfy_quant` / `_quantization_metadata` / `weight_scale`。ComfyUI 判定 `quant_config=None` 且 HPU `supports_fp8_compute()=False`，整模被升为 **`~24.45 GiB` BF16**（运行 `disable_weight_init.Linear`，`hl-smi` 达 `36,380 MiB`），完全绕过 Phase 1–4。
+  - **INT8 / ConvRot INT8 系列**：Gaudi2 HL-225 MME 无原生 INT8 矩阵乘指令（`getSupportedMmeTypes() = 0x7906`），ComfyUI 将 `int8_tensorwise` 标为 `emulated ops`，每步把 224 个权重反量化为 BF16（ConvRot 还需每步执行 256 点 Hadamard 逆旋转）并走未编译 eager 路径（`1.43–1.49 s/it`）：
+    - `moodyKrea2Mix_v50.safetensors`（`13.16 GiB`）：224 层普通 `int8_tensorwise`（标量 F32 `weight_scale`），32 层 `txtfusion` BF16。
+    - `redcraft23INT8INT4FP8_2Krea2Edition.safetensors`（`13.16 GiB`）：224 层内联 `comfy_quant` `int8_tensorwise` + `convrot=true, gs=256`（逐行 `[out, 1]` scale），32 层 `txtfusion` BF16。
+    - `redcraft23INT8INT4FP8_30Krea2.safetensors`（`11.95 GiB`）：262 层 `_quantization_metadata`（224 blocks + 32 `txtfusion` + 6 非块层 `last.linear`/`tmlp.0/2`/`tproj.1`/`txtmlp.1/3`）为 `convrot=true, gs=256`（逐行 `[out, 1]` scale）。
+  - 5 个模型均具有完全相同的极端 QK-norm 层（`blocks.0` 与 `blocks.26`，`qknorm_prod > 12.0`），既有 `_block_qknorm_rmw_safe` 动态门控可直接复用。
+- **方案与改动**：
+  - `comfy/quant_ops.py`：在 C/OpenMP 库新增 `e4m3_max_finite_mag_u8` 与 `u8_apply_lut256`（`100M` 元素 `pow2_scale=0.065 s`, `int8_direct=0.006 s`），提供无损 2 的幂缩放晋升 `hpu_e4m3_pow2_scale_for_gaudi2`（`amax<=224` 位精确零误差且消除全部次正规数）与 `hpu_int8_to_e4m3_direct`（保原标量 `weight_scale`，RRMSE `0.54–1.39%`）。
+  - `comfy/ops.py`：`_load_quantized_module` 加固 `float8_e4m3fn` 的 `weight_scale` 规范化（`None -> 1.0`、单元素张量 `reshape(())`）。
+  - `comfy/ldm/krea2/hpu.py` & `comfy/sd.py`：在 `load_diffusion_model_state_dict` / `load_checkpoint_guess_config` 接入 `prepare_krea2_hpu_fp8_state_dict`（保留 `COMFY_HPU_KREA2_DISABLE_INT8_TO_FP8=1` 与显式 dtype 覆盖回退），自动处理无缩放裸 FP8（Branch A）与普通/ConvRot INT8（Branch B，HPU 上 FP32 逆 Hadamard 旋转→FP8，非块量化层转 BF16 并清理 `.comfy_quant`/`.weight_scale`）。
+  - `scripts/gaudi/convert_krea2_fp8.py`：新增便携离线转换脚本（原子发布、拒绝覆盖），统一支持 BF16/FP16/FP32、裸 FP8、普通 INT8、ConvRot INT8（内联与 metadata）与已缩放 FP8。
+  - `README.md`：Krea 2 行去掉具体文件名，统一表述为 `Krea2 FP8`，并补充 `convert_krea2_fp8` 示例。
+- **线上 `:8189` 实测对比**（`1MP 9:16` `768×1368` 与 `2MP 9:16` `1088×1928`，8 步，`Refine Prompt?=False`，固定种子 `885409751504024/25`）：
+
+  | 模型 | 格式与加载动作（耗时） | 1MP 基线热态 | **1MP 优化热态**（加速） | **2MP 优化热态** | 1MP 显存（基线→优化） | 1MP `PSNR` vs 基线 |
+  |---|---|---:|---:|---:|---:|---:|
+  | `redcraftKrea2RedMix3.0`（参考） | 已缩放 FP8（直载） | `3.01 s` | **`3.04 s`**（`3.33 it/s`） | **`6.16 s`**（`1.55 it/s`） | `20,320 → 20,273 MiB` | `MAE=0.0`（完全一致） |
+  | `darkBeast...KREA2FP8` | 裸 FP8→无损 pow2 LUT（256 层，`17.08 s`*） | `12.79 s` (`1.34 s/it`) | **`3.04 s`**（`3.35 it/s`, **`4.21×`**） | **`6.18 s`**（`1.56 it/s`） | **`36,380 → 21,445 MiB`** | `20.792 dB`（目视无伪影） |
+  | `moodyKrea2Mix_v50` | 普通 INT8→直接 LUT（224 层 CPU，`11.23 s`*） | `13.63 s` (`1.43 s/it`) | **`2.97 s`**（`3.38 it/s`, **`4.59×`**） | **`6.06 s`**（`1.57 it/s`） | `23,219 → 20,594 MiB` | `19.073 dB`（目视无伪影） |
+  | `redcraft23...2Krea2Edition` | 内联 ConvRot→HPU FP8（224 层，`6.92 s`） | `14.11 s` (`1.49 s/it`) | **`3.01 s`**（`3.35 it/s`, **`4.69×`**） | **`6.16 s`**（`1.55 it/s`） | `20,507 → 24,080 MiB`（2MP `20,709`） | `20.065 dB`（目视无伪影） |
+  | `redcraft23...30Krea2` | 元数据 ConvRot→HPU FP8（256+6 层，`7.61 s`） | `14.20 s` (`1.49 s/it`) | **`3.06 s`**（`3.32 it/s`, **`4.64×`**） | **`6.17 s`**（`1.55 it/s`） | `19,876 → 21,050 MiB`（重载 A/A `MAE=0.0`） | **`30.497 dB`**（目视无伪影） |
+
+  > \* 注：C/OpenMP 字节 LUT 计算本身仅 `0.065 s` / `0.006 s`（100M 元素），`darkBeast` `17.08 s` 与 `moody_v50` `11.23 s` 主要为 Linux NVMe mmap 缺页读取耗时。
+  > 回归验证：`krea2_turbo_fp8_scaled` 热态 `3.05 s`、`qwen21` 烟雾 `63.319 s` OK、`moss_sft_bf16`（512² 25 步）`57.433 s` OK；最终 `hl-smi` 回落至 `accel0=768 MiB / accel1=20,120 MiB`。
