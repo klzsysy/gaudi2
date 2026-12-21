@@ -9,7 +9,7 @@
 | 项目 | 当前值 |
 |---|---|
 | 线上服务与目录 | `$COMFYUI_URL`（`http://<COMFYUI_HOST>:8189`，配置见本地 `deployment/gaudi.env`）· **Docker Compose (`comfyui-gaudi`, healthy)** · 代码同步目录 `<SERVER_HOME>/ComfyUI-Gaudi`（已转为干净 git 仓库与本地 `HEAD` 一致；裸跑已停止；原始 `<SERVER_HOME>/ComfyUI` 只读） |
-| 基线产品提交 | **`5ae22785b5e0fb6b94e3a33ad8d5d885baf35fc9`**（多格式 Krea2 FP8 自动晋升/转码 + 离线转换脚本；已发布 `docker.io/klzsysy/comfyui-gaudi:{v0.49.0,v0.49.0-gaudi2-1.24.2,latest}`，`digest: sha256:97ab783fb4a1b52854d257bc3f063e7b31b44902f64c424c779349cd6bf0c608`） |
+| 基线产品提交 | **`2ea6ee4f7838c7b6ef586d38280d7c103e0a46d5`**（Krea2 在线转码流水线加速 + OpenMP 并行字节扫描 + 离线转换修复；已发布 `docker.io/klzsysy/comfyui-gaudi:{v0.49.0,v0.49.0-gaudi2-1.24.2,latest}`，`digest: sha256:59de3f3052dd9a4eaf86f9d300bfde89f39f54e0ee99376450b6a08debbb65f5`） |
 | 当前部署状态 | **`accepted_committed`**（已通过人工验收、推送 Docker Hub 与 GitHub，服务器 `<SERVER_HOME>/ComfyUI-Gaudi` 已同步且线上 `:8189` 运行公开 Docker Compose 镜像） |
 | 备份目录（服务端） | `<SERVER_HOME>/gaudi2/comfyui-hpu/deploy-backups/pre-krea2-phase4-20261220`（另有 `pre-krea2-phase3-20261220`、`pre-krea2-phase2-20261220`、`pre-rebase-11dcfcc6-20261220` 及 `cleanup-backup-20261220`） |
 | 运行环境 | 双卡 Gaudi2 HL-225、Docker `28.1.1` / Compose `v2.35.1`、Habana `1.24.2`（Ubuntu 24.04 基础镜像）、Python `3.12.3`、Habana torch `2.13.0a0+git2469d18`、torchvision `0.28.0+cpu`、eager、`comfy-kitchen 0.2.44`、`comfy-aimdo 0.6.2`、`frontend 1.62.3` |
@@ -17,7 +17,24 @@
 | 自动化回归 | `build_qwen35_tpc.py --check` PASS，`scripts.gaudi.smoke` PASS，双卡并行全量 HPU 单元测试 **`641 passed, 0 failed`**（含 55 项 Krea2 单测、7 段 Phase 4 编译区 `graph_break_count == 0`） |
 | 默认 UI 工作流 | `Qwen-Image-2.1-Turbo-FP8-PE-MTP-HPU.json`（自动启用 Phase-3）；`qwen_image_2_1/image_qwen_image_2_1_turbo_t2i.json`；`Qwen3-VL-8B`（FP8 & BF16）作为 `TextGenerate` PE 或 CLIP 编码自动走 HPU 加速；Krea2 FP8（`redcraftKrea2RedMix3.0` / `krea2_turbo_fp8_scaled`）自动启用 Phase 4 |
 
-### 1.0 最新验收交付记录（多格式 Krea2 FP8 自动晋升 / 转码 + 离线转换脚本，提交 `5ae22785`）
+### 1.0 最新验收交付记录（Krea2 在线转码流水线加速 + 6 模型离线 FP8 转换，提交 `2ea6ee4f`）
+
+- **状态**：`accepted_committed`（已于 2026-12-21 通过人工验收并提交推送；基线 `5ae22785b5e0fb6b94e3a33ad8d5d885baf35fc9` → 产品提交 **`2ea6ee4f7838c7b6ef586d38280d7c103e0a46d5`**；Docker Hub `docker.io/klzsysy/comfyui-gaudi:{v0.49.0,v0.49.0-gaudi2-1.24.2,latest}` digest `sha256:59de3f3052dd9a4eaf86f9d300bfde89f39f54e0ee99376450b6a08debbb65f5`；全部 6 个旧模型文件完整保留未动；详情见 [KREA2_DIT.md](optimization/KREA2_DIT.md) §4.8，证据见 [krea2-transcode-pipeline-2026-12-21.json](evidence/krea2-transcode-pipeline-2026-12-21.json)）
+- **核心改动**：
+  - `comfy/quant_ops.py`：`e4m3_max_finite_mag_u8` 与 `e4m3_needs_rescale_u8` 并行化（16 线程 OpenMP `reduction`，1 亿元素 `15.31 ms` / `4.76 ms`）。
+  - `comfy/ldm/krea2/hpu.py`：按文件偏移排序 + 滑动窗口 `MADV_WILLNEED`（`lookahead=4`）预读 + 双缓冲 pinned H2D/D2H 流水线（单槽上限 `128 MiB`，超大层自动回退），逐位对齐原直接转码。
+  - `scripts/gaudi/convert_krea2_fp8.py`：修复 `--device hpu` 独立运行导入 `habana_frameworks.torch`，补充偏移排序、`MADV_WILLNEED` 与 pinned H2D/D2H。
+  - `tests-unit/comfy_test/hpu_krea2_fp8_test.py`：新增 3 项测试（OpenMP 大张量、流水线逐位一致与超大回退、`convert(..., device="hpu")`）；`89 passed` + `test_hpu_init_and_start_scripts_separation` `1 passed`。
+- **实测结果**：
+  - `redcraft23INT8INT4FP8_2Krea2Edition`（在线冷读退化盘 `0.52 GiB/s`）：线上转码 `50.11 →` **`13.73 s`（`3.65×`）**、总冷启 `66.74 → 24.70 s`；热态转码 `6.99 →` **`3.71 s`（`1.88×`）**。
+  - 6 个离线转换 `*-gaudi2-fp8.safetensors`：`O_DIRECT` 纯盘读全部恢复至 **`3.16–3.76 GiB/s`**（最高 `10.25×`），线上 `:8189` 零转码冷启 **`11.11–12.02 s`**（图编译就绪后）、热态 **`3.00–3.08 s`**。
+- **已提交与同步文件 SHA256**（`ComfyUI-Gaudi`）：
+  - `comfy/quant_ops.py`: `b145efee9bc9f11ee6a724698e8bdbb3c33bdbeaf6ec8e086d4473e7830ef877`
+  - `comfy/ldm/krea2/hpu.py`: `5de0bc9cfd0d34da391548212ecdc16a8edb2554292942e435aed70f3b8fe3e0`
+  - `scripts/gaudi/convert_krea2_fp8.py`: `0aed3fea684c674240a097b8ffa3601c0a1660bc5c31f90253832dd0e55c7439`
+  - `tests-unit/comfy_test/hpu_krea2_fp8_test.py`: `8b79c92985985b7611e425ea14af1cd09fba9963628c9bfc37a4f8a7ec8d875a`
+
+### 1.0a 上一轮验收交付记录（多格式 Krea2 FP8 自动晋升 / 转码 + 离线转换脚本，提交 `5ae22785`）
 
 - **状态**：`accepted_committed`（已于 2026-12-21 通过人工验收并提交推送；基线 `c800dc8ab5eb96dbaef08acf74a9ad1c84c5f522` → 产品提交 **`5ae22785b5e0fb6b94e3a33ad8d5d885baf35fc9`**；Docker Hub `docker.io/klzsysy/comfyui-gaudi:{v0.49.0,v0.49.0-gaudi2-1.24.2,latest}` digest `sha256:97ab783fb4a1b52854d257bc3f063e7b31b44902f64c424c779349cd6bf0c608`；详情见 [KREA2_DIT.md](optimization/KREA2_DIT.md) §4.7，证据见 [krea2-multiformat-fp8-2026-12-20.json](evidence/krea2-multiformat-fp8-2026-12-20.json)）
 - **核心改动**：

@@ -240,3 +240,21 @@ Gaudi2 Ridge Point 为 `865 TF/s ÷ 2.45 TB/s = 353 FLOP/Byte`。禁止制造无
 
   > \* 注：C/OpenMP 字节 LUT 计算本身仅 `0.065 s` / `0.006 s`（100M 元素），`darkBeast` `17.08 s` 与 `moody_v50` `11.23 s` 主要为 Linux NVMe mmap 缺页读取耗时。
   > 回归验证：`krea2_turbo_fp8_scaled` 热态 `3.05 s`、`qwen21` 烟雾 `63.319 s` OK、`moss_sft_bf16`（512² 25 步）`57.433 s` OK；最终 `hl-smi` 回落至 `accel0=768 MiB / accel1=20,120 MiB`。
+
+### 4.8 转码流水线加速与 6 个衍生模型离线 FP8 转换（已验收提交）
+
+- **状态**：`accepted_committed`（已于 2026-12-21 通过人工验收并提交推送；基线 `5ae22785b5e0fb6b94e3a33ad8d5d885baf35fc9` → 产品提交 **`2ea6ee4f7838c7b6ef586d38280d7c103e0a46d5`**；Docker Hub `docker.io/klzsysy/comfyui-gaudi:{v0.49.0,v0.49.0-gaudi2-1.24.2,latest}` digest `sha256:59de3f3052dd9a4eaf86f9d300bfde89f39f54e0ee99376450b6a08debbb65f5`；证据见 [krea2-transcode-pipeline-2026-12-21.json](../evidence/krea2-transcode-pipeline-2026-12-21.json)）。
+- **根因定位（`50.11 s` 实测拆解）**：
+  - 服务器 `MEMBLAZE P6536DT0320M00`（`FW 0A1022M0`，`media_errors=0, percentage_used=0%, available_spare=100%`）上 2026-07 写入的老文件 `O_DIRECT` 纯盘读跌至 `0.26–1.79 GiB/s`（`2Krea2Edition` `0.52 GiB/s`、`moody_v50` `0.36 GiB/s`），而 2026-12 新写块稳定在 `3.09–3.76 GiB/s`，叠加 `mmap` 128 KiB 缺页放大、首次 HPU 算子编译（`+4.7 s`）及未钉住内存 D2H 分配拷贝（`6.49 s`）。
+- **代码优化（任务 3）**：
+  - `comfy/quant_ops.py`：`e4m3_max_finite_mag_u8` / `e4m3_needs_rescale_u8` 改为 OpenMP 并行规约（16 线程，1 亿元素 `15.31 ms` / `4.76 ms`）。
+  - `comfy/ldm/krea2/hpu.py`：张量按 `data_ptr()` 顺序化 + 滑动窗口 `MADV_WILLNEED`（`lookahead=4`）+ 双缓冲 pinned H2D/D2H（单槽上限 `128 MiB`，超大层自动回退；实测 `12.8 GB` D2H `6.49 → 1.05 s`），4 抽样层与原直接路径逐位一致。
+  - `scripts/gaudi/convert_krea2_fp8.py`：修复 `--device hpu` 自动导入 `habana_frameworks.torch`，加入偏移排序、`MADV_WILLNEED` 与双缓冲 pinned 拷贝。
+- **离线转换与线上 `:8189` 验证（任务 2，全部旧文件保留未动）**：
+  - `redcraft23...2Krea2Edition`：原 `0.52` → 新 **`3.71 GiB/s`**（`3.46 s`）；原文件在线冷转码 **`50.11 → 13.73 s`（`3.65×`）**；转换后冷/热 `33.93* / 3.05 s`。
+  - `redcraft23...30Krea2`：原 `1.79` → 新 **`3.76 GiB/s`**（`3.25 s`）；转换后冷/热 `28.63* / 3.03 s`。
+  - `darkBeast...KREA2FP8`：原 `0.71` → 新 **`3.68 GiB/s`**（`3.33 s`）；转换后冷/热 **`12.02 / 3.04 s`**。
+  - `moodyKrea2Mix_v50`：原 `0.36` → 新 **`3.69 GiB/s`**（`3.48 s`）；转换后冷/热 **`11.28 / 3.00 s`**。
+  - `moodyCutieMixKrea2_v30`：新 **`3.70 GiB/s`**（`3.47 s`）；转换后冷/热 **`11.59 / 3.08 s`**。
+  - `Krea2PhotorealEroticMergev1`：原 `3.09` → 新 **`3.16 GiB/s`**（`3.88 s`）；转换后冷/热 **`11.11 / 3.03 s`**。
+  - > \* 注：前两次冷跑包含新容器首次 Krea2 Phase 4 + Qwen3-VL + WanVAE 图编译开销；第 3–6 个转换模型已消除该一次性编译，冷加载含 CLIPLoader/VAELoader/8 步推理仅 `11.1–12.0 s`（纯 DiT `fast_disk` 加载 `~2.8–2.9 s`）。

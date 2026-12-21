@@ -1,0 +1,177 @@
+{
+  "date": "2026-12-21",
+  "accepted_date": "2026-12-21",
+  "status": "accepted_committed",
+  "baseline_commit": "5ae22785b5e0fb6b94e3a33ad8d5d885baf35fc9",
+  "commit": "2ea6ee4f7838c7b6ef586d38280d7c103e0a46d5",
+  "docker_hub_tags": [
+    "docker.io/klzsysy/comfyui-gaudi:v0.49.0",
+    "docker.io/klzsysy/comfyui-gaudi:v0.49.0-gaudi2-1.24.2",
+    "docker.io/klzsysy/comfyui-gaudi:latest"
+  ],
+  "docker_hub_digest": "sha256:59de3f3052dd9a4eaf86f9d300bfde89f39f54e0ee99376450b6a08debbb65f5",
+  "staging_image_id": "sha256:39b7ce4f75fd80f3b6aacbcd2e0d3c6a03cd85094720e4f0f9f552f474670819",
+  "staging_image_digest": "sha256:59de3f3052dd9a4eaf86f9d300bfde89f39f54e0ee99376450b6a08debbb65f5",
+  "ssd_diagnosis": {
+    "controller": "MEMBLAZE P6536DT0320M00 (PBlaze6 6530, PCIe 4.0 x4, FW 0A1022M0)",
+    "smart_summary": "critical_warning=0, media_errors=0, num_err_log_entries=0, available_spare=100%, percentage_used=0%, temperature=41C, power_on_hours=12632",
+    "finding": "Files written in July 2026 degraded to 0.26-1.79 GiB/s O_DIRECT read while freshly written files (Dec 2026) sustain 3.09-3.76 GiB/s on the same NVMe device. Consistent with 3D TLC NAND charge drift / LDPC read-retry combined with conservative firmware patrol-read / background refresh policy rather than media failure."
+  },
+  "openmp_scan_100m_elems": {
+    "threads": 16,
+    "e4m3_max_finite_mag_u8_ms": 15.31,
+    "e4m3_needs_rescale_u8_ms": 4.76
+  },
+  "pipeline_microbench_accel0": {
+    "redcraft23INT8INT4FP8_2Krea2Edition.safetensors": {
+      "cold_hpu_before_s": 11.73,
+      "cold_hpu_after_s": 3.96,
+      "warm_before_s": 6.99,
+      "warm_after_s": 3.71,
+      "cold_disk_user_log_before_s": 50.11,
+      "cold_disk_after_s": 14.74,
+      "bit_exact_sampled_layers": 4
+    },
+    "Krea2PhotorealEroticMergev1.safetensors": {
+      "cold_disk_warm_hpu_before_s": 11.81,
+      "cold_disk_warm_hpu_after_s": 3.94,
+      "warm_before_s": 6.99,
+      "warm_after_s": 3.75
+    },
+    "darkBeastINT8Convrot2_darkBeastKREA2FP8.safetensors": {
+      "cold_disk_user_log_before_s": 26.32,
+      "cold_disk_after_s": 12.63,
+      "partial_cache_after_s": 10.71
+    },
+    "moodyKrea2Mix_v50.safetensors": {
+      "partial_cache_after_s": 17.23,
+      "note": "Only ~3.2 GiB of 13.2 GiB was page-cached prior to run; remaining ~10 GiB read from degraded 0.36 GiB/s NAND."
+    }
+  },
+  "offline_conversions": {
+    "originals_preserved": true,
+    "models": [
+      {
+        "source": "redcraft23INT8INT4FP8_2Krea2Edition.safetensors",
+        "destination": "redcraft23INT8INT4FP8_2Krea2Edition-gaudi2-fp8.safetensors",
+        "device": "hpu",
+        "converted_fp8_layers": 256,
+        "fp8_from_float": 32,
+        "fp8_from_int8_fp32": 224,
+        "bytes": 13782019744,
+        "convert_s": 31.341,
+        "o_direct_orig_gib_s": 0.52,
+        "o_direct_new_gib_s": 3.71,
+        "o_direct_new_s": 3.46,
+        "live_cold_exec_s": 33.933,
+        "live_cold_note": "Includes first-time container Krea2 Phase 4 + Qwen3-VL + WanVAE graph compilation.",
+        "live_warm_exec_s": 3.049,
+        "hlsmi_mod6_mib": 19485
+      },
+      {
+        "source": "redcraft23INT8INT4FP8_30Krea2.safetensors",
+        "destination": "redcraft23INT8INT4FP8_30Krea2-gaudi2-fp8.safetensors",
+        "device": "hpu",
+        "converted_fp8_layers": 256,
+        "fp8_from_int8_fp32": 256,
+        "bf16_from_int8": 6,
+        "bytes": 13141727296,
+        "convert_s": 20.245,
+        "o_direct_orig_gib_s": 1.79,
+        "o_direct_new_gib_s": 3.76,
+        "o_direct_new_s": 3.25,
+        "live_cold_exec_s": 28.627,
+        "live_warm_exec_s": 3.029,
+        "hlsmi_mod6_mib": 22781
+      },
+      {
+        "source": "darkBeastINT8Convrot2_darkBeastKREA2FP8.safetensors",
+        "destination": "darkBeastINT8Convrot2_darkBeastKREA2FP8-gaudi2-fp8.safetensors",
+        "device": "cpu",
+        "converted_fp8_layers": 256,
+        "fp8_from_raw_fp8": 256,
+        "bf16_from_raw_fp8": 174,
+        "bytes": 13141727304,
+        "convert_s": 21.271,
+        "o_direct_orig_gib_s": 0.71,
+        "o_direct_new_gib_s": 3.68,
+        "o_direct_new_s": 3.33,
+        "live_cold_exec_s": 12.021,
+        "live_warm_exec_s": 3.036,
+        "hlsmi_mod6_mib": 20207
+      },
+      {
+        "source": "moodyKrea2Mix_v50.safetensors",
+        "destination": "moodyKrea2Mix_v50-gaudi2-fp8.safetensors",
+        "device": "hpu",
+        "converted_fp8_layers": 256,
+        "fp8_from_float": 32,
+        "fp8_from_int8_direct": 224,
+        "bytes": 13782019568,
+        "convert_s": 36.798,
+        "o_direct_orig_gib_s": 0.36,
+        "o_direct_new_gib_s": 3.69,
+        "o_direct_new_s": 3.48,
+        "live_cold_exec_s": 11.278,
+        "live_warm_exec_s": 3.002,
+        "hlsmi_mod6_mib": 20208
+      },
+      {
+        "source": "moodyCutieMixKrea2_v30.safetensors",
+        "destination": "moodyCutieMixKrea2_v30-gaudi2-fp8.safetensors",
+        "device": "hpu",
+        "converted_fp8_layers": 256,
+        "fp8_from_float": 32,
+        "fp8_from_int8_direct": 224,
+        "bytes": 13782019576,
+        "convert_s": 29.633,
+        "o_direct_new_gib_s": 3.70,
+        "o_direct_new_s": 3.47,
+        "live_cold_exec_s": 11.589,
+        "live_warm_exec_s": 3.079,
+        "hlsmi_mod6_mib": 21434
+      },
+      {
+        "source": "Krea2PhotorealEroticMergev1.safetensors",
+        "destination": "Krea2PhotorealEroticMergev1-gaudi2-fp8.safetensors",
+        "device": "hpu",
+        "converted_fp8_layers": 256,
+        "fp8_from_float": 32,
+        "fp8_from_int8_fp32": 224,
+        "bytes": 13141727120,
+        "convert_s": 16.479,
+        "o_direct_orig_gib_s": 3.09,
+        "o_direct_new_gib_s": 3.16,
+        "o_direct_new_s": 3.88,
+        "live_cold_exec_s": 11.106,
+        "live_warm_exec_s": 3.033,
+        "hlsmi_mod6_mib": 20664
+      }
+    ]
+  },
+  "live_original_cold_verification": {
+    "model": "redcraft23INT8INT4FP8_2Krea2Edition.safetensors",
+    "transcode_log_before_s": 50.11,
+    "transcode_log_after_s": 13.73,
+    "transcode_speedup": 3.65,
+    "cold_exec_before_s": 66.74,
+    "cold_exec_after_s": 24.70,
+    "warm_exec_s": 3.039,
+    "parity_vs_offline_converted": {
+      "mae": 7.0555,
+      "rmse": 15.4544,
+      "psnr_db": 24.35,
+      "note": "Offline converter also quantizes the 32 txtfusion BF16 Linears to FP8 (256 total FP8 layers), whereas runtime transcode leaves txtfusion BF16 (224 layers)."
+    }
+  },
+  "unit_tests": {
+    "hpu_krea2_fp8_and_fp8_linear": "89 passed, 0 failed (includes 3 new tests)",
+    "test_hpu_init_and_start_scripts_separation": "1 passed (bare-metal .venv)"
+  },
+  "file_sha256": {
+    "comfy/quant_ops.py": "b145efee9bc9f11ee6a724698e8bdbb3c33bdbeaf6ec8e086d4473e7830ef877",
+    "comfy/ldm/krea2/hpu.py": "5de0bc9cfd0d34da391548212ecdc16a8edb2554292942e435aed70f3b8fe3e0",
+    "scripts/gaudi/convert_krea2_fp8.py": "0aed3fea684c674240a097b8ffa3601c0a1660bc5c31f90253832dd0e55c7439",
+    "tests-unit/comfy_test/hpu_krea2_fp8_test.py": "8b79c92985985b7611e425ea14af1cd09fba9963628c9bfc37a4f8a7ec8d875a"
+  }
+}
