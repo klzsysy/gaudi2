@@ -25,6 +25,7 @@
 | 文档 | 核心内容 |
 |---|---|
 | [当前状态、里程碑与淘汰清单](PROGRESS.md) | 线上容器部署状态、Phase 1–12 演进总表、剩余高杠杆方向（DP=2/1P1D/Host 前缀缓存）与全量实测淘汰路径重测条件 |
+| [Phase 13：`512K × 4 并发` 重构与极限方案](PHASE13_512K_C4_PLAN.md) | 单卡 HL-225 物理屋顶算账、6 大历史包袱审计、五大重构支柱（统一 FP8 KV / 可配置三级稀疏前缀缓存 / 链式合批 Prefill / 2 级索引 / CPU 512K 后缀投机）与 MVP 探针实测 |
 | [环境、构建、容器运维与环境变量](ENVIRONMENT.md) | 服务器/双卡约束、离线 Safe FP8 转换、TPC/Direct 构建、容器 `Makefile` 与热启预热、验证复现命令及全量环境变量速查 |
 | [框架选型、Qwen 覆盖与新模型适配](ADAPTATION.md) | `vLLM (vllm-gaudi)` vs `SGLang` 选型实证、Habana `1.24.2` 版本边界、新模型 Roofline/显存建模方法论与 8 大源码适配陷阱 |
 | [Qwen4-35B-A3B 实机基准档案](BENCHMARKS.md) | 现行 SOTA 全维度基准、Phase 1–12 单表演进账本、Prefill Roofline MFU 审计、`vllm-gaudi` vs `GaudiInfer` 解剖与关键标定表 |
