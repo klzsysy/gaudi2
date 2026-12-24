@@ -50,7 +50,7 @@ def build_prompt_with_needles(
     n2 = f"\n[REC-B-{seed}-{req_idx}] Sector Orion vault token is {c2}.\n"
     n3 = f"\n[REC-C-{seed}-{req_idx}] Module Helios calibration token is {c3}.\n"
     target_words = max(450, int(max_tokens * 1.05))
-    n_secs = 10 if max_tokens >= 1536 else (8 if max_tokens >= 1024 else (6 if max_tokens >= 640 else 4))
+    n_secs = 12 if max_tokens >= 2048 else (10 if max_tokens >= 1536 else (8 if max_tokens >= 1024 else (6 if max_tokens >= 640 else 4)))
     question = (
         "\n\nTask:\n"
         "1) First, on the first three lines, list the three exact tokens from the records above:\n"
@@ -324,12 +324,23 @@ async def run_matrix(args: argparse.Namespace) -> None:
         (2, 131072, 512),
         (2, 262144, 512),
         (2, top_ctx, 768),
+    ]
+    if getattr(args, "include_c3", False):
+        cells.extend([
+            (3, 4096, 512),
+            (3, 32768, 512),
+            (3, 65536, 512),
+            (3, 131072, 640),
+            (3, 262144, 1024),
+            (3, top_ctx, 1536),
+        ])
+    cells.extend([
         (4, 4096, 512),
         (4, 65536, 512),
         (4, 131072, 640),
         (4, 262144, 1024),
-        (4, top_ctx, 1920),
-    ]
+        (4, top_ctx, 2112),
+    ])
 
     connector = aiohttp.TCPConnector(limit=16, force_close=True)
     async with aiohttp.ClientSession(connector=connector) as session:
@@ -338,11 +349,11 @@ async def run_matrix(args: argparse.Namespace) -> None:
         await run_cell(session, url, args.model, tok, 1, 4096, 64, cell_seed=1, timeout_s=180.0)
         await run_cell(session, url, args.model, tok, 1, 10240, 64, cell_seed=3, timeout_s=180.0)
         await run_cell(session, url, args.model, tok, 4, 4096, 64, cell_seed=2, timeout_s=180.0)
-        print(f"[{args.label}] Warmup done. Starting 16-point matrix ...", flush=True)
+        print(f"[{args.label}] Warmup done. Starting {len(cells)}-point matrix ...", flush=True)
 
         results: list[dict[str, Any]] = []
         for idx, (conc, ctx_toks, max_toks) in enumerate(cells, start=10):
-            timeout_s = 600.0 if (conc == 4 and ctx_toks >= 250000) else 300.0
+            timeout_s = 600.0 if (conc >= 3 and ctx_toks >= 250000) else 300.0
             res = await run_cell(
                 session, url, args.model, tok, conc, ctx_toks, max_toks,
                 cell_seed=idx, timeout_s=timeout_s,
@@ -378,6 +389,11 @@ def main() -> None:
         type=int,
         default=535000,
         help="Target context tokens for the 512K tier (535000 -> ~533.6K prompt = ~521.1 Ki >= 512 Ki).",
+    )
+    ap.add_argument(
+        "--include-c3",
+        action="store_true",
+        help="Include 6 C=3 cells (4K..512K) between C=2 and C=4 (22 cells total).",
     )
     ap.add_argument("--out", required=True)
     args = ap.parse_args()

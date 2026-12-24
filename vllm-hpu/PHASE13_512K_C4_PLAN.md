@@ -1,7 +1,7 @@
 # Phase 13：单卡 Gaudi2 上 `Qwen4-35B-A3B`「512K × 4 并发」第一性原理重构与极限优化方案
 
 创建日期：2026-12-23（Asia/Shanghai）  
-状态：**Phase A（P0 底座重构 + Path-1 无损 BF16 活跃尾环池 + 二轮深度审计 6 项 Bug 修复 & QSA 只读 L0D/免查 `col 4` 优化）已验收提交（`vllm-gaudi@aa66cf6`），正在推进 Phase B（P1 可配置 L1 HBM + L2 Pinned Host RAM 稀疏前缀缓存；L3 NVMe 暂标记 TODO）**  
+状态：**Phase A（P0 底座重构 + Path-1 无损 BF16 活跃尾环池 + 二轮深度审计修复）已验收提交（`vllm-gaudi@aa66cf6` / `gaudi2@d012682`）；Phase B P1（可配置 L1 HBM + L2 PMMU 零拷贝 Host RAM 稀疏检查点前缀缓存 + 审计 Bug 1–6 / Compact-GDN `pad_b>0` 防覆写 / 原生 `B=3` 分桶 / 四项更优路径 + Python 3.12 Docker `FxToJitLowering` 空行栈帧防护全量落地；L3 NVMe 暂标记 TODO）已验收发布（`vllm-gaudi@0ebe0a1` / Docker `acbcf4e36f81`）：前缀缓存单测 80/80 + 全量 Qwen4 回归 328/328 + 5 枚改动 TPC 内核 `lookup_insns=0` + 488K E2E PMMU L2 恢复 `236.5 ms / 23.28 GiB/s (25.00 GB/s)` + 22 点 `C=1..4 × 4K..522K` 冷启动 `98.2%–101.6%` 对齐 P0、`C=4 522K` `408.7 tok/s` `4/4 (2093K)` + 零拆分 RAG `penult_end/diverge_pos` Warm2 `8.8×–66.5×` + 首单命中 `0.1167s` + `545/545` 埋针 & `max_rep=0.0000` + Docker (`10/10`) 与裸机 `qwen4.sh` (`10/10`) 双运行时验收全绿**  
 基线版本：`vllm-gaudi@12bb40b`（基于已验收 Docker 镜像 `2142258`） · 硬件约束：**严格单卡 Intel Gaudi2 HL-225（不增第二张卡，开发验证阶段可并行使用双卡）**
 
 ### 已确认业务边界与硬约束（2026-12-23 拍板）
@@ -273,3 +273,143 @@
 > 1. **彻底消除二轮审计发现的 `kv_blk_sc` 元数据缓存停顿**：在只读 Gather/SDPA 阶段恢复 `kv_blk_sc` L0D 缓存（写端保留 `l0cd=true` + 启动 `0x0A` D-Cache 失效确保 100% 跨核一致性）并对历史块 `blk_idx < (cur_lpos >> 7) - 1` 免除标量 `col 4` 读取、在 Prefill Gather 中加入 VRF 块尺度缓存后，16 个测速点位**全线提速**：`C=4 4K` 稳态 `DEC_C` 从 `515.8` 升至 **`526.3 tok/s`**（与同卡 Legacy `526.5` 100% 持平），`C=2 128K` 提速 **`+10.5%`** 至 `346.8 tok/s`，`C=4 256K` 提速 **`+7.3%`** 至 `428.9 tok/s`，`C=1 522K`（真 512K+）Prefill 反超同卡 Legacy **`+3.5%`**（`22,268 vs 21,519 tok/s`）、Decode 反超 **`+10.7%`**（`202.6 vs 183.0 tok/s`）。
 > 2. **真 `4 × 512K+`（`2.14M` 活跃 KV）全驻留与零抢占**：在 `C=4 × 522K Ki`（总输入 `2,134,690` tok + 生成 `7,680` tok，峰值同驻 **`2,092 Ki = 2,142,208` tokens**）下实现 **`4/4` 全驻留、0 抢占、纯 4 路稳态 Decode `389.0 tok/s`**（超出本方案第 0/5 节 `344.9 tok/s` 理论基线 **`+12.8%`**），并留有 `>2.2M` tokens 热前缀缓存空间供 Phase B 直接启用。
 > 3. **全矩阵 `108/108` + 多轮 10 轮 `61/61` + APC 跨块边界封存全绿**：16 组并发矩阵（含 `C=1/2/4 × 522K Ki`）全部 **`108/108` 针命中、`max_rep = 0.0000`**，多轮 512K `61/61 (100%)` 满分且 `kv_blk_sc` 零空通道/零 NaN。
+
+---
+
+## 7. Phase B P1 实机实施、两轮深度审计修复优化与单卡独占验收结果（2026-12-24，已验收发布 `vllm-gaudi@0ebe0a1` / Docker `acbcf4e36f81`）
+
+基线提交：`vllm-gaudi@aa66cf6` · `gaudi2@d012682`。本轮严格按确认范围交付 **L1 HBM + L2 Host RAM 两级稀疏检查点前缀缓存**，并在两轮逐行代码审计与单卡独占全矩阵实测中完成全部缺陷修复（初轮 9 项 + 二轮审计 Bug 1–6 + 实机新发现的 Compact-GDN `pad_b > 0` 状态覆写缺陷与原生 `B=3` 解码分桶）及四项更优实现路径升级（PMMU 零拷贝 L2 Slab、Pybind11 GIL 释放、8 字节 EDMA PLE 中途快照、8 桶短尾轻预热）；**L3 NVMe SSD 暂不实现并标记为 TODO**，**零 `vllm` fork**，完整保留 Vision 多模态与 `4.26M–4.35M` tokens 单卡主 KV 容量。
+
+### 7.1 架构设计、关键交付件与四项硅级架构升级（全部位于 `vllm-gaudi`）
+
+1. **零 `vllm` Fork `KVConnectorBase_V1` + `SupportsHMA` 连接器（`vllm_gaudi/v1/kv_offload/qwen4_prefix_connector.py`）与 `BlockPool.unpin_blocks` 尾部优先零开销 L1 管理**：
+   - 保持 `enable_prefix_caching=False` 与 `VLLM_COMPACT_GDN=1`，完全规避原生 Mamba APC 的 `~24 GiB` 逐块镜像显存税。
+   - **L1 HBM 热池（升级为每物理块至多 1 引用 + `BlockPool.unpin_blocks` 逆序尾部降级）**：KV + QSA 压缩索引 + 块尺度直接复用 vLLM `BlockPool`（**`0 MiB` 刚性 KV 预留**）。摒弃早期按检查点累积 `pool.touch()`（`16` 个步长使头部块 `ref_cnt=16` 引发级联全清），改为 `_l1_block_entries[bid]` 追踪共享检查点集合、每个唯一 `block_id` 至多持有 1 次引用；在请求释放且无在途 DMA 时，通过上游原生 `BlockPool.unpin_blocks(reversed(to_demote), _on_l1_block_reused)` 将空闲 L1 块置回 `free_block_queue` 尾部（`ref_cnt = 0`，**空闲监控占用率 `0.0%`**，显存不足仅精确逐出最外层尾部步长而不伤及 `32K..480K` 祖先检查点）。循环状态（30L GDN conv+ssm + 10L/11L QSA 尾环 + 1L PLE conv+history，共 84 片、`~61.6 MiB` 恒定体积）存于紧凑 HBM 检查点池（`VLLM_QWEN4_PREFIX_L1_CKPTS=16`，含 16 MiB PDMA 暂存区共固定预留 **`1.016 GiB`**）。
+   - **L2 Host RAM 温池（块级内容寻址去重 + 活跃前缀链防自驱逐 + 自动 L2→L1 晋升）**：
+     - 128-token 链式 BLAKE2b-128 块哈希，混入多模态 `(identifier, ov_lo, ov_hi)` 且禁止在多模态特征区间内部切分或命中；
+     - 多轮会话共享 `~99%` 不可变历史块（实测 Turn 2 仅新增 1 块 `3,814 → 3,815`）；85% L2 预算分配给去重 KV 块、15% 分配给循环检查点；在 `_alloc_l2_for_checkpoint` 中临时保留当前请求前缀链已有去重块的引用计数并向两遍 `_evict_one_l2_checkpoint` 传入 `protected_hashes`，根除超长会话自驱逐导致的 `5×–55×` D2H 写放大；
+     - L2 命中后在 Worker 恢复完成回执时无竞态自动晋升回 L1 HBM（并发命中同一 L2 条目仅单次去重晋升）。
+   - **可配置 L2 内存预算解析器（`vllm_gaudi/v1/kv_offload/qwen4_prefix_config.py`）**：
+     - 在模型与 `19.07 GiB` THP PLE 加载完毕后实时读取宿主机 `/proc/meminfo` `MemAvailable`（兼容 cgroup v2/v1 容器限额），严格扣减 `2 GiB` 宿主机安全余量（含 `MemAvailable <= 2 GiB` 极端低内存下强制钳制为 `0 B` 自动降级纯 L1）；
+     - `VLLM_QWEN4_PREFIX_RAM_LIMIT` 支持**可用内存比例**（如 `50%` / `0.5`，**默认 `50%`**）、**绝对容量**（如 `48G` / `48GiB` / `32768M` / `1073741824B` / 纯 GiB 数值 `48`）、或 `0`/`off`/`false` 关闭 L2（兼容别名 `VLLM_QWEN4_PREFIX_RAM_GB`）；
+     - **L3 NVMe SSD（TODO）**：`VLLM_QWEN4_PREFIX_SSD_GB` / `VLLM_QWEN4_PREFIX_SSD_DIR` 保留为扩展占位；若显式设 `>0` 打印清晰 TODO 告警并自动仅运行 L1+L2。
+2. **双 SCAL 流异步后台 L2 D2H 保存（`scal_vllm_direct.json` + `direct_runtime.{hpp,cpp}` + `direct_prefix_xfer.{hpp,cpp}`）——彻底消除长上下文冷 Prefill 保存停顿**：
+   - 在 `scal_vllm_direct.json` 启用同属 `SCAL_PDMA_RX_GROUP` 的独立后台流 `vllm_direct1` 与 `vllm_direct_fence1`（实现 `SCHED_PDMA_MAX_BATCH_TRANSFER_COUNT=4` 自动分包提交），并在 `DirectRuntime` 预分配独立的前台/后台 Pinned `host_shared` 内存区与 `2 × 64 KiB` HBM QMAN 计划槽位。
+   - Prefill 步仅在 HBM 内完成瞬时快照（引擎内 `0.00 ms` 或步长尾 `0.08 ms` `5×EDMA`），**当步立即通过 `l1_ready_entry_ids` 发布 L1 命中可用性**；同时持有源块 `_inflight_sblk_pins` 防覆盖引用，由 C++ 后台线程通过 `vllm_direct1` 异步流式执行 `HBM → Pinned Stage → 2 MiB THP Slab` D2H 落盘（零 GIL 占用、零 MME/TPC 争抢），彻底消除原先 32K..522K 冷启动 `-3.1%~-11.2%` 的同步 D2H 停顿。
+3. **引擎内中途循环状态无损快照（`direct_gdn_prefill.{hpp,cpp}` + `direct_qwen4_prefill.{hpp,cpp}`）——彻底消除短冷请求拆尾回退**：
+   - 移除原先 `HPUScheduler` 将非 128 整数倍 Prompt 强拆为「`floor(L/128)*128` 主块 + `<128` 尾块」两步 40 层前向的调度折中。
+   - 非 128 整数倍 Prompt 保持**单步不拆分**直跑：当尾分块跨越 `last_128 = (prompt_len // 128) * 128` 时，`DirectQwen4PrefillEngine` 在 `snap_tok_len = last_128 - lpos_start` 处原位捕获全部 84 片 256B 对齐循环状态（30L GDN 经 `DirectSramGdnPrefill` 在 `snap_chunk = snap_tok_len >> 7` 边界精确拷出 `ssm_state` 及 `[snap_tok_len-3 : snap_tok_len]` 卷积窗口；10L Target QSA + 1L MTP QSA 捕获已封存块故 `_kv_tail_bf16` 为确定性零填充；1L PLE 捕获边界 `[snap_tok_len-3 : snap_tok_len]` 历史窗口），使 `4K` 冷启动彻底恢复单步全速（消除原先 `-21.1%~-26.1%` 回退）。
+4. **无锁 2 MiB THP + `hlthunk_host_memory_map` PMMU 零拷贝 L2 Slab 与三级乒乓（`2 × 8 MiB` HBM Stage）流水线（`direct_runtime.{hpp,cpp}` + `direct_prefix_xfer.{hpp,cpp}` + `pybind_bridge.cpp`）**：
+   - 将 `16 MiB` HBM 暂存区拆为 `2 × 8 MiB` 乒乓半区（`5` 块/波），并将 `64 MiB` L2 2 MiB THP Slab 通过无锁 `hlthunk_host_memory_map` 直映至 PMMU（`VLLM_QWEN4_PREFIX_L2_PMMU=1/0` 可控，构造期零预占 `32 MiB` `host_shared` 仅在映射失败时懒回退），实现 **零 CPU `memcpy` 直达 `PDMA_TX`/`PDMA_RX` ‖ `5×EDMA` 片内散射**（严格保持 EDMA 仅访问 HBM），同步为 8 个 DMA/等待 pybind 接口释放 GIL（`gil_scoped_release`）、将 `run_ple_layer` 中途快照精简为单次 8 字节 EDMA、并隔离 C++ 后台 D2H 失败（`bg_failed_ids_` / `poll_failed_l2_saves()`，零进程崩溃）。
+   - 实测跨 44 张离散 QSA 张量恢复 `488,448` tokens（`5.507 GiB` / `5.913 GB`）耗时进一步从 **`552.7 ms → 377.4 ms → 236.5 ms`（`1.60×` 再提速，有效端到端带宽 `23.28 GiB/s` / `25.00 GB/s`，`0` fallback 告警）**，`C=4 × ~500K` 强制 L2 命中整批 **`3.23 s`（`34.6×`）**、`4/4` 与 L1 逐比特一致。
+5. **零拆分 RAG（`penult_end + diverge_pos` + ChatML 边界）、非阻塞空步、原生 `B=3` 解码分桶 + `pad_b > 0` 防状态覆写与 8 桶轻预热**：
+   - 组合 ChatML 边界探测（`VLLM_QWEN4_PREFIX_MSG_BOUNDARY=1`）、`penult_end` 与前缀单调 LRU 二分分歧学习 `_find_divergence_target()`（默认 `VLLM_QWEN4_PREFIX_TAIL_SUBSTRIDE=0` 零冷拆分），消除单轮非对齐 RAG 命中悬崖（Warm1 `3.7×–23.1×` → Warm2 精确 `8.8×–66.5×`）；
+   - 空步改为非阻塞 `poll_background_saves()`；修复 `is_active_identity_logits[:num_decodes]`、`hpu_model_runner.py` 紧凑 GDN `pad_id = -1` 与 5 枚 TPC-C 解码内核防取模覆写（全 `lookup_insns = 0`），并注入 `22` 个原生 `B=3` Qwen4 解码分桶（`C=3` 多轮 `DEC_C` 暴涨 `+29.8%..+54.0%`，`C=5 @ 32K` `pad_b=1` 实测 `511.0 tok/s` / `max_rep=0.0000`）；
+   - `VLLM_QWEN4_LIGHT_WARMUP` 8 桶轻预热将服务冷启后首单前缀命中 TTFT 从 `~1.05 s` 压降至 **`0.1167 s`**（`0` `not warmed-up` 告警）。
+
+### 7.2 代码审计发现缺陷全量根除清单（两轮逐行审计）
+
+#### (1) 初轮代码审计修复（9 项）
+
+| 编号 | 审计发现问题 | 修复方案与回归验证 |
+|---|---|---|
+| **R1-1** | `Scheduler.reset_prefix_cache()` 因上游先调 `BlockPool.reset_prefix_cache()` 后调连接器（且 `max_concurrent_batches=2` 触发 `defer_block_free=True` 在 `deferred_frees` 滞留末请求块）导致失败返回 `False` 或抛 `RuntimeError` | 在 `HPUScheduler.__init__` 对同步流序恢复的 `Qwen4SparsePrefixConnector` 设 `defer_block_free=False`；重写 `HPUScheduler._drain_deferred_frees` 与 `reset_prefix_cache`（支持 `reset_running_requests`、排空空闲 `deferred_frees` + 先清连接器 L1/L2 再重置 `BlockPool`），单测与 500K 实机 `llm.reset_prefix_cache() == True` 验证通过 |
+| **R1-2a** | `_evict_one_l2_checkpoint` 未使用 `protected_hashes`，超长多步长会话在 L2 槽位受限时自驱逐祖先去重块，引发 `5×–55×` D2H 写放大 | `_alloc_l2_for_checkpoint` 临时钉住当前前缀链已有 L2 块引用并启用两遍 `protected_hashes` 保护驱逐，单测验证 5 步长会话 D2H 零放大（仅 `20` 块而非 `60` 块） |
+| **R1-2b** | L1 累积 `pool.touch()` 致 `deficit=1` 级联全清 + 超软上限单请求清空全部 `_l1_kv_lru` 后仍强行置顶 | 改为每唯一物理块单次引用 + `unpin_blocks` 逆序降级；`_evict_for_l1_soft_cap` 前置校验 `len(sblks) > _l1_max_pinned_sblks` 直接拒绝置顶并保护既有热缓存 |
+| **R1-3a** | `DirectPrefixTransfer` 降级重试及重复实例化泄漏 SCAL `host_shared` 内存；`DirectRuntime::instance()` `weak_ptr` 跨生命周期析构引发 `hbm_shared` `rc=-5` | 在 `DirectRuntime` 改为进程级常驻单例并缓存复用 `acquire_prefix_host_stage` / `acquire_prefix_plan_slots` / `acquire_prefix_plan_host_slots`，消除重试与多实例分配泄漏 |
+| **R1-3b** | `DirectPrefixTransfer` C++ 块拷贝缺少 `< 0` 与 `>= num_rows` 边界校验（负 `int32_t` 强转 `uint64_t` 存在越界 DFA 风险） | `PrefixTensorDesc` 携带 `num_rows` 并取最小容量校验全部 `src/dst_kblks` 及 L2 槽位下标，越界立即抛 `std::out_of_range` |
+| **R1-4** | `parse_ram_limit_bytes` 在宿主机 `MemAvailable <= 2 GiB` 时跳过 `headroom` 扣减，反而允许在内存枯竭时继续分配 L2 | 移除 `if avail > headroom` 漏检分支，统一执行 `safe_avail = max(0, avail - headroom)`，`MemAvailable <= 2 GiB` 严格钳制为 `0 B` |
+| **R1-5.1** | `_prune_if_orphan` 漏计 `l1_evictions` 且未检查在途 `_pinned_l2_ckpt_counts` / `_pinned_l2_kv_counts` 即推回空闲栈 | `_release_entry_l1_kv` 统一计入 `l1_evictions`；L2 槽位释放统一检查在途 pin 计数并通过 `_deferred_free_l2_*` 延迟归还 |
+| **R1-5.2** | `can_enable_qwen4_sparse_prefix_cache` 与 `HPUModelRunner._can_enable_qwen4_direct_runtime` 准入条件漂移 | 统一对齐 `max_num_seqs <= 16`、`max_model_len <= 1048576`、`max_batched <= max_pf_toks`、`num_spec <= 3`、`not has_deepstack`、`DISABLE_TPC`、`PLE_MODE` 与 `cache_dtype` 门禁 |
+| **R1-5.3** | 单请求 `>50%` HBM 命中自身 L1 缓存时因 `_matched_entry` 无条件保护导致自死锁；`skip_reading_external_kv` / `prompt_logprobs` 未短路 | 无其他活跃请求且该条目具备完整 L2 备份时自动释放 L1 副本无缝降级 L2 恢复；`get_num_new_matched_tokens` 对 `skip_reading_external_kv` 与 `prompt_logprobs is not None` 立即短路返回 `(0, False)` |
+
+#### (2) 二轮代码审计与实机全并发压力深挖修复（Bug 1–6 + Compact-GDN `pad_b > 0` 状态覆写 + 原生 `B=3`）
+
+| 缺陷编号 | 根因摘要 | 最终落地方案 | 涉及文件（`vllm-gaudi`） |
+|---|---|---|---|
+| **R2-Bug 1** | 单轮非对齐 RAG 独有 Query 污染 `last_128` 哈希导致 `<32K` `0%` 命中 / `>=64K` 回退 `32K` stride；若固定切尾部子步长又会拆分 `32K/64K` 冷启动 | 落地**零拆分 RAG + ChatML 边界自适应打点**：① ChatML 消息边界自动探测（`VLLM_QWEN4_PREFIX_MSG_BOUNDARY=1`，按环境变量 → `tokenizer_config.json` → `tokenizer.json` → `{151644, 151645}` 解析）；② 维护有界前缀单调 LRU `_seen_block_hashes`（上限 `131,072`，逆序写入、批后延迟记录避免同批互污染）与 `O(log(prompt_len/128))` 二分分歧学习 `_find_divergence_target()`；③ 默认 `VLLM_QWEN4_PREFIX_TAIL_SUBSTRIDE=0`，发射 `{major strides, ChatML boundaries, penult_end, diverge_pos 或 last_128}` 零额外冷拆分（仍兼容显式 `>0` 子步长），并支持 `2-save-per-step`（`next_prefill_chunk_tokens`）调度对齐 | `qwen4_prefix_config.py`<br>`qwen4_prefix_connector.py`<br>`hpu_scheduler.py` |
+| **R2-Bug 2** | `is_identity_logits` 检查全量 `B` 行（含末尾 pad 行），致 `C=3` 等 `num_decodes < padded_B` 批次 100% 跌出 Direct Fused Greedy Decode | 新增按活跃请求行切片的 `is_active_identity_logits`（`num_sampled_tokens_np[:num_decodes]`）用于 `can_direct_fused_greedy` 判定与 `[DIRECT_PROF] FusedGreedy miss` 诊断日志，保留 `is_identity_logits` 供 PyTorch 回退路径使用 | `hpu_model_runner.py` |
+| **R2-实机深挖：`pad_b > 0` 状态覆写 + 原生 `B=3`** | 解锁 `C=3`（`B=4, pad_b=1`）进入 Direct Fused Decode 后实机暴露隐蔽缺陷：紧凑 GDN 快路径将 pad 行填为 `self._MAMBA_PAD_BLOCK_ID`（`num_blocks`），而 TPC-C 解码内核对越界槽位执行取模回绕（`ss % num_slots` / `slot -= num_slots`）或 `>= 0` 写入，直接覆写在线请求 30 层 GDN SSM 与 Layer-1 PLE 历史引发重复退化 | ① `hpu_model_runner.py` 紧凑 GDN 解码快路径改为 `pad_id = -1`（对齐 `prepare_mamba_state_idxs`，覆盖 Direct Fused Greedy 5A 与 `packed_cpu` 5B）；② 5 枚 TPC-C 解码内核移除所有取模/减法回绕并收紧有效写保护为 `slot > 0 && slot < num_slots`（零引入除法/取模/LUT，全部 `.o` `lookup_insns = 0`）；③ 新增 `_inject_qwen4_bs3_decode_buckets()` 注入 `22` 个原生 `B=3` Qwen4 解码分桶（`MTP=2` 下对应 `BS=9`，释放 512K QSA 索引全部 24 核） | `hpu_model_runner.py`<br>`direct_gdn_decode_rec_inplace.c`<br>`direct_decode_state_scatter.c`<br>`direct_gdn_decode_conv.c`<br>`direct_ple_conv.c`<br>`direct_qsa_compress.c` |
+| **R2-Bug 3** | Idle 0-token 空步调用阻塞式 `drain_background_saves()` / `wait_all_async_saves()` 卡死 `EngineCoreProc` ZMQ 拉取 | 新增非阻塞 `poll_background_saves()` 供 `execute_model()` 0-token 空步调用；阻塞式 `drain_background_saves()` 仅保留用于 `reset_cache()` 与进程内显式排空 | `qwen4_prefix_connector.py`<br>`hpu_model_runner.py` |
+| **R2-Bug 4** | C++ 后台 L2 D2H 异常仍将 `entry_id` 推入 `bg_completed_ids_` 且抛出 `bg_error_` 杀死 `EngineCore` | 移除致命 `bg_error_` 异常，新增 `bg_failed_ids_` 与 `poll_failed_l2_saves()`，仅 `err.empty()` 时推入 `bg_completed_ids_`；Python 侧经 `failed_l2_entry_ids` 上报 Scheduler，保留已就绪 L1 条目为 L1-only 并安全回收 `pending_l2_*` 与受污染去重 L2 映射 | `direct_prefix_xfer.{hpp,cpp}`<br>`pybind_bridge.cpp`<br>`qwen4_prefix_connector.py` |
+| **R2-Bug 5** | `_pick_next_l1_evict_candidate` 误将 0 释放块共享前缀祖先选为 `fallback` 触发级联空转驱逐；`_reclaim_l1_sblks` L1→L2 自降级要求 `other_active == 0` 过严 | 禁止选择 `has_unique_ownership == False` 的条目作为 `fallback`；`_reclaim_l1_sblks` 放宽为校验无其他请求共享同一 `matched.entry_id`（`other_same_entry`），支持短并发共存时无死锁降级至 L2 并联动 `_demote_all_idle_l1_blocks()` 回收空闲 L1 块 | `qwen4_prefix_connector.py` |
+| **R2-Bug 6 (6.1–6.4)** | ① `_snap_stage_tensor` 单槽不兼容 P2 多 Prefill；② L2-only 整 `128×k` 漏清 MTP 压缩环；③ `prompt_logprobs`/`skip_reading_external_kv` 抢占后漏重置 `saved_kblks`；④ 裸环境缺 `GC_KERNEL_PATH` 兜底 | ① 多槽在途安全 `_snap_stage_tensors`（`_acquire_snap_stage_slot` / 完成或中止自动释放）；② 常量零缓冲 `_zero_mtp_ring_buf` 地址替换实现无副作用 L2-only MTP 环清零；③ `get_num_new_matched_tokens` 入口提前重置 `hit_kblks = 0, saved_kblks = 0` 与 `_matched_entry`；④ `configure_scal_env` 自动兜底 `GC_KERNEL_PATH`（优先 `build/hpu/libvllm_qwen4_tpc_bundle.so`，回退 `/usr/lib/habanalabs/libtpc_kernels.so`） | `qwen4_prefix_connector.py`<br>`hpu_direct/__init__.py` |
+| **Docker 实机验出：Python 3.12 `FxToJitLowering` 空行栈帧防护** | Docker Ubuntu 24.04（Python 3.12）实机部署验证中，Habana `1.24.2` `FxToJitLowering._get_stack_trace` 在 Dynamo resume 帧含空代码行、`torch.fx.graph._parse_stack_trace` 返回 `None` 时抛出 `AttributeError: 'NoneType' object has no attribute 'file'` 导致容器启动崩溃 | 在 `vllm_gaudi/platform.py` 模块加载期注入幂等补丁 `_patch_habana_fx_stack_trace()`，捕获 `AttributeError` 并安全回退提取最近 `File "` 栈帧行（或返回 `None`），并补齐单测覆盖（前缀缓存单测 `79 → 80`、全量 `327 → 328`）；镜像重编后 Docker（`10/10`）与宿主机裸机 `qwen4.sh`（`10/10`）双运行时实机验收全绿 | `platform.py`<br>`test_hpu_qwen4_prefix_cache.py` |
+
+### 7.3 实机全量验收矩阵（单卡 Gaudi2 HL-225，Vision + MTP=2 全开）
+
+| 验收门禁 | 测试脚本 / 环境配置 | 实机实测结果（修复与四项优化后） | 判定 |
+|---|---|---|---|
+| **单测 + 硅上逐比特校验 + 全量回归** | 裸环境（`env -u GC_KERNEL_PATH`）`pytest` 覆盖前缀缓存 / Direct / Bucketing 及全量 Qwen4 回归 + `tpc-llvm-objdump` | **前缀缓存专项 `80/80 PASS`（含 `PMMU=1/0` 硅测与 `FxToJitLowering` 防护单测）+ `test_hpu_qwen4_direct.py` `21/21` + `test_bucketing.py` `40/40` + 全量 Qwen4 回归 `328/328 PASS`**；全部 5 枚改动 TPC-C 内核（含 `_bf16` 共 6 个 `.o`）反汇编 **`lookup_insns = 0`** | **✅ PASS** |
+| **512K 全路径 E2E（L1 + PMMU 零拷贝 L2 + `C=4×500K` + Vision + 在线 Reset）** | `probes/probe_p13_p1_prefix_cache.py --doc-tokens 490000 --mtp 2 --gpu-util 0.94`（`RAM_LIMIT=50%` → `34.02 GiB`） | 单卡 KV **`4,352,154 tok` (`4.15× 1M`)**；PMMU 直映 `7.07 GiB` **`0` fallback 告警**：<br>• **Turn 1 COLD (`488,197` tok)**：`12/12` 事实，**`Wall=23.92 s`**（`23` 份检查点全量异步入库，`l1_evictions=0, l2_evictions=0`，`212` 块 100% 降级 `watched`）<br>• **Turn 2 L1 HBM 命中 (`488,192` hit)**：**`load=6.8 ms` (~809 GiB/s)**，**`Wall=1.036 s`（`23.1×`）**，`2000 / 325` 精确命中<br>• **Turn 2 强制 L2 Host RAM 命中（清空 L1 后，`488,448` hit）**：**`l2_load=236.5 ms`（较 `377.4 ms` 再提速 `1.60×`，有效带宽 `23.28 GiB/s` / `25.00 GB/s`！）**，**`Wall=1.109 s`（`21.6×`）**，与 L1 **`100%` 逐比特一致**<br>• **`C=4 × ~500K` 共享前缀（`1.95M` 输入 tok）**：L1 **`Wall=3.38 s`（`33.2×`）**，`12/12`；强制 L2 **`Wall=3.23 s`（`34.6×`）**，`12/12`，**`4/4` 与 L1 逐比特一致**<br>• **Vision 前缀隔离 & 在线 `llm.reset_prefix_cache()`**：多模态隔离 PASS；**`reset_ok=True`**（L1/L2 与 `BlockPool` 100% 归零） | **✅ PASS** |
+| **Gate A：10 轮多轮超长文精度与加速** | `probes/probe_p13_multiturn_longctx.py --mode p13_p1_prefix --check-scales` | **`S1-128K` `30/30` + `S2-512K` `31/31` = `61/61 (100.0%)`**，`zero_ch=0, nan_ch=0`，512K 后续三轮合计 **`71.94 s → 7.61 s`（`9.45×` 提速）** | **✅ PASS** |
+| **Gate B：配置与回退矩阵** | `RAM_LIMIT=24G`、`0.25`、`0` + `SSD_GB=10`、`CACHE=0` + `MemAvailable <= 2 GiB` 钳制 + `PMMU=0` 回退 | 全部配置、低内存 `2 GiB` 安全余量钳制、`PMMU=0` 回退（`10/10 PASS`）、L3 TODO 告警与 `CACHE=0` P0 回退均精准生效 | **✅ PASS** |
+| **Gate C：二轮生产脚本 `:8000` 全矩阵独占压测** | `./examples/serve_qwen4_35b_a3b_gaudi2.sh` 默认生产参数（`HABANA_VISIBLE_MODULES=6` 独占） | 单卡 KV **`4,255,189 tok` (`4.06× 1M`)**；冷启首单前缀命中 **`0.1167 s`**；跑满 **22 点冷矩阵（`C=1..4 × 4K..522K`，`98.2%–101.6%` 对齐 P0，`C=4 522K` `4/4 (2093K)` `DEC_C=408.7 tok/s` `+5.1%`）+ 24 点多轮矩阵（`C=3` `+29.8%..+54.0%`）+ 8 场景非对齐 RAG（Warm1 `3.7×–23.1×` / Warm2 `8.8×–66.5×`）+ `C=5 @ 32K` (`pad_b=1`, `511.0 tok/s`)**：**`545/545` 埋针 100% 命中、`max_rep=0.0000`、`0` 错误/`0` 抢占/`0` `FusedGreedy miss`/`0` `not warmed-up`**，`hl-smi` 稳态 **`93,479 / 98,304 MiB`**（余 `4.71 GiB` HBM），宿主机余 **`32.31 GiB`**，退服双卡归位 `768 MiB / 0%`（详表见 7.4 节） | **✅ PASS** |
+| **Gate D：Docker + 裸机双运行时上线验收** | Docker `acbcf4e36f81`（Ubuntu 24.04 Python 3.12）与宿主机 `qwen4.sh`（Ubuntu 22.04 Python 3.10）线上 `:8000` 全链路验证 | **Docker (`10/10 PASS`) + 裸机 `qwen4.sh` (`10/10 PASS`) 双运行时全绿**：健康检查、Direct MME 缓存复用、L1/L2 前缀命中、Thinking OFF/ON、Tool Call、Vision、`/v1/responses` 与零错误/零回退全通过 | **✅ PASS** |
+
+### 7.4 同卡独占 `4K..522K Ki × C=1..4` 冷启动、多轮共享前缀与非对齐 RAG 流式测速矩阵（二轮审计修复后最终实测 vs Phase A P0 基线）
+
+测试环境：同一张物理卡（`HABANA_VISIBLE_MODULES=6` 单实例独占，与 §6.4 完全同口径）· `./examples/serve_qwen4_35b_a3b_gaudi2.sh` 默认生产配置（`MAX_MODEL_LEN=1048576, MAX_NUM_SEQS=12, GPU_MEMORY_UTILIZATION=0.94, MTP=2, Vision=ON, VLLM_QWEN4_PREFIX_CACHE=1, VLLM_QWEN4_PREFIX_RAM_LIMIT=50%, VLLM_QWEN4_LIGHT_WARMUP=1`）；启动注入 `22` 个原生 `B=3` 解码分桶（`seed=153, total_decode=387`），单卡可用 KV **`4,255,189 tokens`**（`4.06× 1M` / `8.12× 512K`）；冷启零外部预热后首条前缀命中请求 TTFT **`0.1167 s`**（较修复前 `~1.05 s` 消除首单编译毛刺）。
+
+#### (1) 22 点位独立冷启动并发矩阵（`4K..522K Ki × C=1, 2, 3, 4`，对比 P0 §6.4 基线）
+
+| 并发 × 档位 (`max_tok`) | 平均 `ptok` | 同驻活跃 KV (`cores`) | TTFT `min..max` (s) | 最终 P1 Prefill (`tok/s`) | 对比 P0 §6.4 PF | 稳态并发 `DEC_C` (`tok/s`, 窗口) | 对比 P0 §6.4 `DEC_C` | `DEC_agg / req` | 埋针命中 | `max_rep` |
+|---|---:|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `C=1   4K (512)` | `3,936` | `1/1 (4K)` | `0.27..0.27` | `14,868.3` | `99.0%` | `216.3` (`2.4s`) | `100.2%` | `216.7 / 216.7` | `3/3` | `0.0000` |
+| `C=1  32K (512)` | `32,554` | `1/1 (32K)` | `1.47..1.47` | **`22,110.3`** | **`100.1%`** | `202.6` (`2.5s`) | `100.4%` | `203.0 / 203.0` | `3/3` | `0.0000` |
+| `C=1  64K (512)` | `64,794` | `1/1 (63K)` | `2.83..2.83` | **`22,898.9`** | **`99.4%`** | `224.8` (`2.3s`) | `101.1%` | `225.2 / 225.2` | `3/3` | `0.0000` |
+| `C=1 128K (512)` | `130,830` | `1/1 (128K)` | `5.65..5.65` | `23,141.9` | `99.2%` | `196.6` (`2.6s`) | `100.3%` | `197.0 / 197.0` | `3/3` | `0.0000` |
+| `C=1 256K (512)` | `261,666` | `1/1 (256K)` | `11.35..11.35` | `23,055.4` | `99.8%` | `197.5` (`2.6s`) | `100.2%` | `197.9 / 197.9` | `3/3` | `0.0000` |
+| `C=1 522K (512)` | `533,618` | `1/1 (521K)` | `23.99..23.99` | `22,245.9` | `99.9%` | `202.9` (`2.5s`) | `100.1%` | `203.3 / 203.3` | `3/3` | `0.0000` |
+| `C=2  32K (512)` | `32,518` | `2/2 (64K)` | `1.46..3.06` | **`21,280.3`** | **`100.0%`** | `351.0` (`2.8s`) | `100.3%` | `233.3 / 151.0` | `6/6` | `0.0000` |
+| `C=2  64K (512)` | `65,143` | `2/2 (128K)` | `2.82..5.93` | **`21,973.6`** | **`100.0%`** | `339.4` (`2.6s`) | `99.6%` | `170.1 / 132.8` | `6/6` | `0.0000` |
+| `C=2 128K (512)` | `130,711` | `2/2 (256K)` | `5.63..11.91` | `21,947.4` | `100.0%` | `345.6` (`2.0s`) | `99.7%` | `110.3 / 116.3` | `6/6` | `0.0000` |
+| `C=2 256K (512)` | `261,528` | `2/2 (511K)` | `11.39..24.27` | `21,554.2` | `99.6%` | `309.7` (`1.5s`) | `92.8%` | `65.7 / 112.0` | `6/6` | `0.0000` |
+| `C=2 522K (768)` | `533,933` | `2/2 (1044K)` | `24.07..51.69` | `20,658.5` | `99.6%` | `269.7` (`1.5s`) | `99.6%` | `48.0 / 100.6` | `6/6` | `0.0000` |
+| **`C=3   4K (512)`** | `4,010` | `3/3 (13K)` | `0.28..0.81` | `14,942.0` | *(原生 `B=3`)* | **`416.2`** (`3.6s`) | — | `362.4 / 131.0` | **`9/9`** | **`0.0000`** |
+| **`C=3  32K (512)`** | `32,510` | `3/3 (96K)` | `1.49..4.73` | `20,614.2` | *(原生 `B=3`)* | **`420.8`** (`3.2s`) | — | `228.8 / 109.6` | **`9/9`** | **`0.0000`** |
+| **`C=3  64K (512)`** | `65,232` | `3/3 (192K)` | `2.83..9.21` | `21,255.8` | *(原生 `B=3`)* | **`423.1`** (`2.9s`) | — | `160.9 / 99.7` | **`9/9`** | **`0.0000`** |
+| **`C=3 128K (640)`** | `130,695` | `3/3 (384K)` | `5.64..18.46` | `21,242.3` | *(原生 `B=3`)* | **`388.6`** (`2.5s`) | — | `111.9 / 83.9` | **`9/9`** | **`0.0000`** |
+| **`C=3 256K (1024)`** | `261,585` | `3/3 (769K)` | `11.40..37.64` | `20,848.6` | *(原生 `B=3`)* | **`358.8`** (`3.5s`) | — | `92.8 / 79.2` | **`9/9`** | **`0.0000`** |
+| **`C=3 522K (1536)`** | `533,809` | `3/3 (1568K)` | `24.17..80.62` | `19,863.0` | *(原生 `B=3`)* | **`325.5`** (`2.9s`) | *`+20.7%` vs `C=2`* | `68.8 / 71.2` | **`9/9`** | **`0.0000`** |
+| `C=4   4K (512)` | `3,940` | `4/4 (17K)` | `0.28..1.10` | `14,295.2` | `98.2%` | `530.8` (`3.7s`) | `100.9%` | `433.4 / 121.7` | `12/12` | `0.0000` |
+| `C=4  64K (512)` | `64,872` | `4/4 (255K)` | `2.85..12.55` | **`20,667.6`** | **`101.0%`** | `479.0` (`2.5s`) | `98.2%` | `153.1 / 77.8` | `12/12` | `0.0000` |
+| `C=4 128K (640)` | `130,624` | `4/4 (512K)` | `5.66..25.21` | **`20,724.6`** | **`101.4%`** | `448.8` (`1.9s`) | `98.5%` | `106.2 / 67.5` | `12/12` | `0.0000` |
+| `C=4 256K (1024)` | `261,536` | `4/4 (1025K)` | `11.44..51.55` | **`20,292.4`** | **`101.6%`** | `445.3` (`1.6s`) | `103.8%` | `87.0 / 64.5` | `12/12` | `0.0000` |
+| **`C=4 522K (2112)`** | `533,935` | **`4/4 (2093K)`** | `24.26..111.09` | **`19,225.8`** | **`101.2%`** | **`408.7`** (`2.4s`) | **`+5.1%` vs P0** | `82.3 / 59.5` | **`12/12`** | **`0.0000`** |
+
+#### (2) 24 点位多轮对话共享前缀矩阵（`4K..512K × C=1, 2, 3, 4`，T1 后仅 `50 ms` 间隔验证非阻塞空步与 `C=3` 原生分桶）
+
+| 档位 (Turn2 `ptok`) | Turn1 冷 TTFT (`ptok`) | `C=1` 命中 TTFT (加速) / `DEC_C` | `C=2` 命中 TTFT / `DEC_C` (`wall`) | **`C=3` 命中 TTFT / `DEC_C` (`wall`, 较修复前)** | `C=4` 命中 TTFT / `DEC_C` (`wall`) | Warm 埋针 / `max_rep` |
+|---|---:|---|---|---|---|---|
+| **`4K`** (`3,514..3,518`) | `0.244s` (`3,375`) | `0.130s` (`1.9×`) / `228.9` | `0.132..0.262s` / `335.6` (`3.36s`) | **`0.126..0.377s` / `420.4` (`4.09s`, `+54.0%`)** | `0.142..0.519s` / `514.8` (`4.62s`) | `30/30` · `0.0000` |
+| **`32K`** (`31,639..31,643`) | `1.439s` (`31,485`) | `0.213s` (`6.8×`) / `218.7` | `0.156..0.313s` / `345.0` (`3.38s`) | **`0.169..0.449s` / `423.8` (`4.12s`, `+41.0%`)** | `0.162..0.567s` / `493.3` (`4.80s`) | `30/30` · `0.0000` |
+| **`64K`** (`64,279..64,283`) | `2.816s` (`64,125`) | `0.238s` (`11.8×`) / `218.5` | `0.184..0.349s` / `346.2` (`3.32s`) | **`0.188..0.471s` / `403.8` (`4.51s`, `+38.6%`)** | `0.196..0.607s` / `497.4` (`4.89s`) | `30/30` · `0.0000` |
+| **`128K`** (`130,224..130,228`) | `5.621s` (`130,073`) | `0.206s` (`27.3×`) / `216.5` | `0.182..0.334s` / `329.2` (`3.45s`) | **`0.202..0.484s` / `395.2` (`4.41s`, `+37.6%`)** | `0.204..0.624s` / `471.1` (`5.17s`) | `30/30` · `0.0000` |
+| **`256K`** (`261,075..261,079`) | `11.302s` (`260,925`) | `0.237s` (`47.7×`) / `209.7` | `0.236..0.407s` / `313.6` (`3.74s`) | **`0.259..0.546s` / `382.1` (`4.54s`, `+43.7%`)** | `0.280..0.703s` / `417.5` (`5.61s`) | `30/30` · `0.0000` |
+| **`512K`** (`521,697..521,701`) | `23.350s` (`521,576`) | **`0.336s` (`69.5×`)** / `188.3` | `0.371..0.557s` / `295.8` (`4.14s`) | **`0.417..0.739s` / `322.2` (`5.48s`, `+29.8%`)** | `0.464..0.928s` / `370.6` (`6.50s`) | `30/30` · `0.0000` |
+
+> 另验证 `EXACT-128` 精确整块边界（`4,096` / `32,768` tok, `mod 128 == 0`）：命中 TTFT `0.119 s (2.2×)` / `0.134 s (10.7×)`，`8/8` 针命中、`MTP=2` 零状态串扰、`max_rep = 0.0000`。
+
+#### (3) 8 场景单轮非对齐 RAG + ChatML 共享前缀矩阵（零拆分 `penult_end + diverge_pos` + `msg_ckpt`）
+
+| 测试场景 | `prompt_tokens` | `mod128` | `Q` | 冷启动 TTFT (`s`) | Warm1 `C=1` TTFT (`加速比`) | **Warm2 `C=1` TTFT (`加速比`)** | **`C=4` 并发 TTFT `min..max` (`wall_s`)** | 埋针命中 | `max_rep` |
+|---|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| `64K + 短Q (未污染)` | `64,593` | `81` | `36` | `2.810` | `0.142s` (`19.8×`) | **`0.135s` (`20.9×`)** | `0.162..0.546s` (`1.24s`) | `21/21` | `0.0000` |
+| `512K + 短Q (未污染)` | `522,577` | `81` | `36` | `23.389` | `0.349s` (`67.0×`) | **`0.352s` (`66.5×`)** | `0.453..0.901s` (`1.72s`) | `21/21` | `0.0000` |
+| `32K + 短Q (污染 last_128)` | `32,147` | `19` | `36` | `1.444` | `0.386s` (`3.7×`) | **`0.134s` (`10.8×`)** | `0.144..0.531s` (`1.23s`) | `21/21` | `0.0000` |
+| `128K + 短Q (污染 last_128)` | `130,067` | `19` | `36` | `5.586` | `0.450s` (`12.4×`) | **`0.179s` (`31.2×`)** | `0.211..0.638s` (`1.31s`) | `21/21` | `0.0000` |
+| `256K + 短Q (污染 last_128)` | `260,499` | `19` | `36` | `11.299` | `0.488s` (`23.1×`) | **`0.256s` (`44.2×`)** | `0.299..0.732s` (`1.64s`) | `21/21` | `0.0000` |
+| `28K + 长Q (Q>128 污染)` | `27,853` | `77` | `377` | `1.293` | `0.257s` (`5.0×`) | **`0.147s` (`8.8×`)** | `0.165..0.600s` (`0.82s`) | `21/21` | `0.0000` |
+| `28K System + 长 User Q` | `27,951` | `47` | `377` | `1.370` | **`0.154s` (`8.9×`)** | **`0.145s` (`9.4×`)** | `0.160..0.595s` (`1.38s`) | `21/21` | `0.0000` |
+| `128K System + 长 User Q` | `130,023` | `103` | `377` | `5.651` | **`0.221s` (`25.6×`)** | **`0.213s` (`26.6×`)** | `0.232..0.702s` (`1.65s`) | `21/21` | `0.0000` |
+
+#### (4) `C=5 @ 32K`（`B=6, pad_b=1`）硅片防覆写核验 & 全周期服务日志/硬件资源审计
+
+- **`C=5 @ 32K`（`B=6, pad_b=1`）实机复测**：`ok = 5/5`、`cores = 5/5 (161K)`、`TTFT = 1.50..8.23 s`、`PF = 19,839.1 tok/s`、**`DEC_C = 511.0 tok/s`**（`3.5 s` 稳态 5 路重叠）、`wall = 12.60 s`、**`15/15 (100%)`** 埋针命中、**`max_rep = 0.0000`**，在真实硅片上证实非原生分桶并发（`pad_b > 0`）下 Compact-GDN 状态零覆写。
+- **全周期服务日志与硬件资源健康审计**：853 行服务日志全程 **`0` 运行期 `ERROR` / `Traceback`**、**`0` `Preemption`**、**`0` `FusedGreedy miss`**、**`0` `fallback`**、**`0` `not warmed-up` 告警**；全套总计 **`545/545 (100.0%)`** 埋针命中（首单 `2/2` + 冷矩阵 `162/162` + 多轮 `198/198` + RAG `168/168` + `C=5` `15/15`），全矩阵 **`max_rep = 0.0000`**；累计 `l1_hits = 109`、`hit_tokens = 17,257,472`、`saved_checkpoints = 541`、`load_ms = 267.06 ms`（均值 `2.45 ms`/hit）；跑满全矩阵后 HBM 稳定 **`93,479 / 98,304 MiB`**（零漂移零泄漏），宿主机保持 **`32.31 GiB` `MemAvailable`**；`SIGTERM` `3 s` 优雅退服，双卡洁净归位 **`768 MiB / 0%`**。
+
+> **P1 阶段最终结论**：
+> 1. **主力业务超额达标**：PMMU 零拷贝 L2 Host RAM 恢复 `488K` 压降至 **`236.5 ms`（`23.28 GiB/s` / `25.00 GB/s`，`1.60×` 提速，`0` fallback 告警）**，`C=4 × ~500K` 强制 L2 整批 **`3.23 s`（`34.6×`、`4/4` 与 L1 逐比特一致）**；生产服务脚本下多轮 `512K` 单路命中 **`0.336 s`（`69.5×`）**、零拆分 `penult_end + diverge_pos` + ChatML 边界根治非对齐 RAG 悬崖（Warm1 **`3.7×–23.1×`** / Warm2 **`8.8×–66.5×`**、`C=4` `0.82–1.72 s`），8 桶轻预热将首单命中 TTFT 降至 **`0.1167 s`**（`0` `not warmed-up` 告警）。
+> 2. **纯冷启动零回退 & 全并发（含 `C=3` / `C=5`）稳定线性扩展**：22 点 `C=1..4 × 4K..522K` 纯冷独立并发 Prefill 全部对齐 P0 基线 **`98.2%–101.6%`**，`C=4 × 522K` 达 **`4/4 (2093K)`** 全驻留、`0` 抢占、稳态 **`DEC_C = 408.7 tok/s`（`+5.1%` vs P0）**；原生 `B=3` 解码分桶与 Compact-GDN `pad_id=-1` / 5 枚 TPC-C 内核防覆写修复使 `C=3` 多轮 `DEC_C` 暴涨 **`+29.8%..+54.0%`**（`522K` 冷 `325.5 tok/s`、`512K` 多轮 `295.8 < 322.2 < 370.6 tok/s`），`C=5 @ 32K`（`B=6, pad_b=1`）达 **`511.0 tok/s`** 且零退化。
+> 3. **工程与质量完备性**：两轮审计与 Docker 实机验出的 Python 3.12 `FxToJitLowering` 空行栈帧防护全部修复后，裸环境通过 **`80/80`** 前缀缓存专项单测（含 `PMMU=1/0` 硅测）与 **`328/328`** 全量 Qwen4 回归，5 枚改动 TPC 内核 `lookup_insns = 0`；二轮单卡独占全矩阵 **`545/545 (100%)`** 埋针命中、全套 **`max_rep = 0.0000`**、`0` 运行错误/`0` 抢占/`0` `FusedGreedy miss`，Docker（`10/10`）与裸机 `qwen4.sh`（`10/10`）双运行时验收全绿，退服双卡洁净归位 `768 MiB / 0%`。L2 Host RAM 完整支持**默认 `50%` 可用内存比例**与**绝对容量**双模式配置；L3 NVMe 已明确标记为 TODO 并预留无侵入扩展位。下一步将推进 **Phase B 收尾（P4.1 6-gram CPU 512K 混合后缀投机）与 Phase C（P3 2 级子块均值 QSA 索引 + P4.2 共享 FP8 KV Gather）**。
