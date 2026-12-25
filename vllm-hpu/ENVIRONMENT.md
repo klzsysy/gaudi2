@@ -11,7 +11,7 @@
 | 项目 | 配置与约束 |
 |---|---|
 | 主机与服务端口 | `$GAUDI_SSH_TARGET` · 线上 OpenAI 服务 `http://<VLLM_HOST>:8000` |
-| 双卡分配约定 | **AIP 1（`HABANA_VISIBLE_MODULES=6`）**运行线上 `:8000` 服务；**AIP 0（`HABANA_VISIBLE_MODULES=7`）**保留空闲用于开发对比、离线探针与单测，互不干扰 |
+| 双卡分配约定 | **AIP 1（`HABANA_VISIBLE_MODULES=6`）**运行线上 `:8000` 服务；**AIP 0（`HABANA_VISIBLE_MODULES=7`）**保留空闲用于开发对比、离线探针与单测，互不干扰（裸机单卡启动脚本会自动将单数字 `HABANA_VISIBLE_MODULES` 同步至 `HLS_MODULE_ID`） |
 | 硬件与软件栈 | Intel Gaudi2 HL-225（`98,304 MiB` HBM2E、48 MiB SRAM）、64 线程 CPU、`94 GiB` Host RAM、NVMe SSD；Habana **`1.24.2-481`**（容器 Ubuntu 24.04 Python 3.12 / 宿主机 Ubuntu 22.04 Python 3.10）、PyTorch **`2.13.0a0+git2469d18`**、纯净上游 `vLLM v0.33.0.dev0`（`937ab3837e`）+ `klzsysy/vllm-gaudi` |
 | 目录约定 | 服务端源码 `<SERVER_HOME>/vllm-hpu/vllm-gaudi`（保持与 `origin/main` 洁净同步）、权重 `<SERVER_HOME>/models/Qwen4-35B-A3B-Gaudi2-FP8`、持久化缓存 `<SERVER_HOME>/.cache/vllm-gaudi-qwen4`（含 Recipe Cache 与 `mme_descs/`）、部署元信息 `<SERVER_HOME>/vllm-hpu/.run/deployed-version.json` |
 | **三大硬运维约束** | ① **`uv.toml` 防护**：排除 `["torch", "torchvision", "torchaudio", "triton", "xformers"]` 防止破坏厂商 Habana PyTorch；② **容器必须用 `--shm-size=16g` 替代 `--ipc=host`**：避免 root 容器在宿主机残留 `0644` 的 `/dev/shm/mem_usage_accel*` 导致非 root 进程 `hl-smi` 恒显 `100%`；③ **持久挂载 `VLLM_QWEN4_MME_DESC_CACHE`**：指向宿主机缓存卷 `/cache/vllm-gaudi-qwen4/mme_descs`，令容器重启后 Direct 3-Engine 在 **`~180 ms`** 内复用全部 `.mmedesc` |
@@ -30,7 +30,7 @@ python3 examples/convert_qwen4_gaudi2_fp8.py \
   --scheme moe_lmhead --quantize-ple
 ```
 
-### 2.2 构建 Stage 0 TPC-C（27 核）与 Direct 三引擎（64 核）
+### 2.2 构建 Stage 0 TPC-C（27 核）与 Direct 三引擎（全套 `106` 枚 0-LUT `.o`）
 ```bash
 cd <SERVER_HOME>/vllm-hpu/vllm-gaudi
 export PT_HPU_LAZY_MODE=0
@@ -38,7 +38,7 @@ export PT_HPU_LAZY_MODE=0
 # Stage 0 27 核单文件代理库（libvllm_qwen4_tpc_bundle.so + vllm_qwen4_tpc_bridge.so）
 python3 tools/build_qwen4_tpc.py --ensure   # 或 --force 重编 / --check 指纹快检
 
-# Embedded Direct 3-Engine（64 枚 0-LUT .o + _vllm_qwen4_direct.so + vllm_mme_desc_gen）
+# Embedded Direct 3-Engine（含全部 0-LUT Direct .o + _vllm_qwen4_direct.so + vllm_mme_desc_gen，总计 106 核 0-LUT）
 python3 tools/build_qwen4_direct.py --ensure
 ```
 
@@ -66,7 +66,7 @@ export HABANA_VISIBLE_MODULES=7   # 务必指向空闲开发卡，避免干扰�
 export PT_HPU_LAZY_MODE=0
 export GC_KERNEL_PATH="$PWD/build/hpu/libvllm_qwen4_tpc_bundle.so"
 
-# 1. 指纹快检 + 全量 Qwen4 HPU+CPU 单元测试（现行 328 passed，含 test_hpu_qwen4_prefix_cache.py 80 项；离线环境排除联网 opt-125m 用例）
+# 1. 指纹快检 + 全量 Qwen4 HPU+CPU 单元测试（现行 347+ passed，全部 106 核 0-LUT；离线环境排除联网 opt-125m 用例）
 python3 tools/build_qwen4_tpc.py --check
 pytest tests/unit_tests/test_hpu_qwen4_*.py tests/unit_tests/test_hpu_concurrent_scheduler.py \
   tests/unit_tests/test_hpu_gdn_decode_count.py -q
@@ -94,16 +94,20 @@ VLLM_QWEN4_DIRECT_ENGINE=0 VLLM_QWEN4_DISABLE_TPC=1 pytest tests/unit_tests/test
 | | `VLLM_QWEN4_DIRECT_FUSED_GREEDY` / `_NONGREEDY` | `1` / `1` | Target+lm_head+Reject（含 `top_k≤64, top_p` 混合批）+MTP 单链零同步融合 |
 | | `VLLM_QWEN4_DIRECT_FAST_PLAN256` / `_MOE_DIRECT_TK` | `1` / `24` | 8 路预取 + 12 KiB VLM 向量刷写去重（`1.10–1.12×`）；`M*K≤24` 跳过 planner 直通 |
 | | `VLLM_QWEN4_DIRECT_PROFILE` | `0` | 设 `1` 输出 `[DIRECT_PROF]` 步级提交/等待/缓存诊断日志 |
-| **Phase 13 P0 显存与统一 KV** | `GPU_MEMORY_UTILIZATION` | `0.94` *(回退 `0.88`)* | Direct-Native + Unified FP8 全静态缓冲模式默认 `0.94`（主 KV `4.26M` tok，仍余 `~4.7 GiB` HBM）；关闭回退 `0.88` |
+| **Phase 13 P0 显存与统一 KV** | `GPU_MEMORY_UTILIZATION` | `0.94` *(回退 `0.88`)* | Direct-Native + Unified FP8 全静态缓冲模式默认 `0.94`（`16K` 预算下主 KV `4.165M` tok / `7.94× 512K`，`8K` 回退 `4.26M`，均余 `~4.7 GiB` HBM）；关闭回退 `0.88` |
 | | `VLLM_QWEN4_UNIFIED_FP8_KV` | `1` | 统一 10L Target + 1L MTP 原生逐块 FP8 主 KV + Path-1 无损 BF16 活跃尾环池（删 `10 GiB` 影子池）；设 `0` 回退 BF16 主 KV + 影子池 |
 | | `VLLM_QWEN4_DIRECT_NATIVE_WEIGHTS` | `1` | 在 `mem_get_info` 前预量化静态稠密 LM 权重为 Direct FP8 并释放冗余 BF16/Stage 0 副本（保留 27L Vision） |
 | **Phase 13 P1 L1/L2 前缀缓存与轻预热** | `VLLM_QWEN4_PREFIX_CACHE` | `1` | 启用零 fork `Qwen4SparsePrefixConnector`（L1 HBM + L2 Host RAM；L3 NVMe `VLLM_QWEN4_PREFIX_SSD_{GB,DIR}` 预留 TODO）；设 `0` 关闭 |
 | | `VLLM_QWEN4_PREFIX_RAM_LIMIT` | `50%` | L2 Host RAM 容量上限：支持可用内存比例（`50%`/`0.5`）或绝对容量（`48G`/`32768M`/`48`），自动扣减 `2 GiB` 余量；设 `0` 禁用 L2（兼容别名 `VLLM_QWEN4_PREFIX_RAM_GB`） |
 | | `VLLM_QWEN4_PREFIX_CKPT_STRIDE` / `_L1_CKPTS` | `32768` / `16` | 稀疏 GDN/QSA-Ring/PLE 检查点步长与 L1 HBM 紧凑循环状态检查点槽位数（含 16 MiB 暂存区共固定 `1.016 GiB`） |
-| | `VLLM_QWEN4_PREFIX_L2_PMMU` | `1` | 无锁 2 MiB THP + `hlthunk_host_memory_map` PMMU 零拷贝 L2 Slab（488K 恢复 `236.5 ms`）；设 `0` 懒回退 `host_shared` 拷贝 |
+| | `VLLM_QWEN4_PREFIX_L2_PMMU` / `_L2_THP` | `1` / `0` | 无锁 PMMU 零拷贝 L2 Slab（488K 恢复 `236.5 ms`）；**`L2_THP=0` 默认 `MADV_NOHUGEPAGE`** 防止宿主机 `THP defrag=[madvise]` 同步紧缩（配合非阻塞异步保存背压保护），设 `1` 切回 2 MiB THP |
 | | `VLLM_QWEN4_PREFIX_MSG_BOUNDARY` / `_TAIL_SUBSTRIDE` | `1` / `0` | 自动探测 ChatML 消息边界打点；默认 `0` 启用零拆分 `penult_end + diverge_pos`（显式 `>0` 开启固定尾部子步长） |
-| | `VLLM_QWEN4_LIGHT_WARMUP` | `1` | 启用 8 桶轻预热消除服务冷启后首单前缀命中编译毛刺（首单 TTFT `0.1167 s`） |
-| **并发调度与分桶** | `MAX_NUM_SEQS` / `MAX_NUM_BATCHED_TOKENS` | `12` / `8320` | 精确 Decode 桶 `[1,2,3,4,6,8,12]`（含 `22` 个原生 `B=3` 桶）；预留 `+128` Decode 裕量防 `8192→8064` 截断 |
+| | `VLLM_QWEN4_LIGHT_WARMUP` | `1` | 启用 8 桶轻预热消除服务冷启后首单前缀命中编译毛刺（首单 TTFT `~0.11–0.12 s`） |
+| **Phase 13 P2 动态空闲合批与链式零排空** | `VLLM_HPU_IDLE_PREFILL_BATCHING` | `1` *(envs 默认 `0`)* | Decode 感知动态空闲合批总开关：无活跃 Decode 时展开 `16K / 4-Prefill` Lockstep 推进，有活跃 Decode 时即时回落 `8K / 1-Prefill / INTERVAL=4`；设 `0` 一键回退纯 P1 |
+| | `VLLM_HPU_IDLE_PREFILL_TOKEN_BUDGET` / `_MAX_PREFILLS_PER_STEP` / `_SINGLE_PREFILL_CHUNK_CAP` | `16384` / `4` / `16384` | 空闲态总预算、单步最大合批数与单请求分块上限（`C=1` 用 `1×16K`，`C≥2` 用 `2×8K` / `4×4K`）；活跃 Decode 存在时自动回落至常规限制 |
+| | `VLLM_QWEN4_MULTI_PREFILL` / `_PREFILL_CHAIN` | `1` / `1` | Direct 多序列 1D 紧致合批 Prefill 与跨层 `DirectChainSink` 硬件链式零排空（+ HC `T_slot=720`）；设 `0` 分别回退单序列/逐子模块同步 |
+| | `VLLM_QWEN4_MOE_SINGLE_STAGE` / `_GDN_SRAM4` / `_GDN_SCAN4` | `0` / `0` / `0` | 硅上 A/B 门禁保留的可选无损开关：单阶段 48 MiB SRAM MoE（`32K` 省 `>1.16 GiB` scratch）、GDN `nw=4` SRAM 驻留与 0-LUT 4-chunk 并行扫描 |
+| **并发调度与分桶** | `MAX_NUM_SEQS` / `MAX_NUM_BATCHED_TOKENS` | `12` / **`16384`** *(回退 `8320`)* | 精确 Decode 桶 `[1,2,3,4,6,8,12]`（含 `22` 个原生 `B=3` 桶）；开启空闲合批默认 `16384`，设 `VLLM_HPU_IDLE_PREFILL_BATCHING=0` 自动回退 `8320`（`8192+128` Decode 裕量） |
 | | `VLLM_HPU_PREFILL_CHUNK_CAP` / `_MIN_PREFILL_CHUNK` / `_CHUNK_ALIGN` | `8192` / `2048` / `128` | 单块 Prefill 上限、禁碎块门限（`C=8 4.09×`）与非终块 128 对齐 |
 | | `VLLM_HPU_MAX_PREFILLS_PER_STEP` / `_PREFILL_SCHEDULE_INTERVAL` | `1` / `4` | 单步最多 1 条 Prefill；Direct 标定比例交错周期 `4`（更低单流抖动可覆盖 `8–16`） |
 | **QSA / GDN / MTP** | `VLLM_GDN_COMPUTE_FP32` / `VLLM_COMPACT_GDN` | `1` / 自动 (`1`) | GDN 强制 FP32（禁关）；无前缀缓存时紧凑 GDN 仅占 `1.58 GiB` |
