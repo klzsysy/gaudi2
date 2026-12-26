@@ -2,20 +2,20 @@
 
 面向单卡 **Intel Gaudi2 HL-225（96 GiB HBM2E、48 MiB SRAM、96 GiB Host RAM、Habana 1.24.2、PyTorch 2.13、eager `PT_HPU_LAZY_MODE=0`）** 的 vLLM 推理引擎选型、大模型适配方法、底层性能优化手册与实测基准档案。
 
-当前线上服务（`http://<VLLM_HOST>:8000`，Card 1 `module_id=6`）运行容器化已验收版本 **`vllm-gaudi@2142258`**（镜像 `docker.io/klzsysy/vllm-gaudi:gaudi2-1.24.2-qwen4` / ID `9f579b03d639`，零 `vllm` fork，详见 [PROGRESS.md](PROGRESS.md)）。底层硬件实测边界见 [gaudi2-hardware.md](../gaudi2-hardware.md)，通用 BMON 校准与交付流程见 [comfyui-hpu/optimization/MEASUREMENT.md](../comfyui-hpu/optimization/MEASUREMENT.md)。
+当前最新本地验收版本为 **Phase 13 P3-A（`vllm-gaudi@ba498af`，待构建发布新镜像；已发布容器基线为 Phase 13 P2 `vllm-gaudi@ebdc32f` / `docker.io/klzsysy/vllm-gaudi:gaudi2-1.24.2-qwen4` / ID `c7fd87be4dac`）**，零 `vllm` fork，详见 [PROGRESS.md](PROGRESS.md) 与 [PHASE13_512K_C4_PLAN.md](PHASE13_512K_C4_PLAN.md)。底层硬件实测边界见 [gaudi2-hardware.md](../gaudi2-hardware.md)，通用 BMON 校准与交付流程见 [comfyui-hpu/optimization/MEASUREMENT.md](../comfyui-hpu/optimization/MEASUREMENT.md)。
 
 ---
 
-## 核心基准速查（`Qwen4-35B-A3B` 单卡 HL-225 最新已验收热态）
+## 核心基准速查（`Qwen4-35B-A3B` 单卡 HL-225 最新硅上实测）
 
-| 场景 / 维度 | 规格 | 优化前基线 | 当前已验收 (`2142258` / Direct 三引擎) | 关键亮点 | 详细数据 |
+| 场景 / 维度 | 规格 | 优化前基线 | 当前已验收 (`ba498af` / Phase 13 P0–P3-A) | 关键亮点 | 详细数据 |
 |---|---|---:|---:|---|---|
 | **稳态 Greedy Decode** | `BS=1 / 4 / 8 / 12`（512 tok, 1L MTP `K=2`） | `1.78 tok/s` (Ph1 Eager) | **`260.4 / 556.0 / 719.8 / 787.8 tok/s`**（纯 Decode **`838 tok/s`**） | `BS=1` 反超 `GaudiInfer` `+8.5–14%`，`BS=12` 达 **`3.2× GaudiInfer`**，Host 提交 `0.13–0.31 ms` (`sync=0`) | [BENCHMARKS](BENCHMARKS.md) |
 | **多样 Non-Greedy Decode** | `BS=1 / 4 / 8 / 12` (`t=0.7, k=20, p=0.95`) | `134.4` (Ph9 `BS=1`) | **`211.6–240.6 / 486.9–512.1 / 675.1 / 699.1–757.8 tok/s`** | `direct_topkp_reject` 零同步入链追平 Greedy | [BENCHMARKS](BENCHMARKS.md) |
-| **单路长文 Prefill** | `C=1 · 4K / 32K / 64K / 128K / 256K / 512K` | `1.9K–4.1K` (Ph2–6) / `9.0K` (Ph11 `512K`) | **`15.3K / 22.9K / 23.4K / 23.6K / 23.3K / 22.6K tok/s`** | 领先 Stage 0 **`+45–50%`**，`512K` TTFT `58.3 → 22.6 s` | [BENCHMARKS](BENCHMARKS.md) |
-| **并发长文混排** | `C=2 · 32K / 64K / 131K / 262K / 524K` (`out=2048`) | `8.1K–15.2K` / `524K` Synapse 回退 | Prefill **`21.1K–22.2K tok/s`** · Decode **`278.3 → 108.3 tok/s`** | `INTERVAL=4` + `1M` 影子池实时回收，`524K TTFT2 -29.4 s`，0 回退 | [BENCHMARKS](BENCHMARKS.md) |
-| **四路长文混排** | `C=4 · 64K` (`out=512`) | `8.1K` / `TPOT 12.5 ms` (Ph11) | Prefill **`20.4K tok/s`** · Decode **`153.2 tok/s`** | 单 chunk `maxGap = 385 ms`，`not warmed-up = 0` | [BENCHMARKS](BENCHMARKS.md) |
-| **1M 上下文与质量回归** | `max_model_len=1,048,576`, `MAX_NUM_SEQS=12` | BF16 64K 仅 `502K` KV | 无损 BF16 主 KV **`1,417,857` (`1.35× 1M`)** + `10 GiB` 影子池 | `54/54` GDN 数值、356K 3-NIAH `9/9` & 535K NIAH `100%`、`214/214` 单测全绿 | [BENCHMARKS](BENCHMARKS.md) |
+| **单路与并发冷启 Prefill** | `C=1..4 · 64K..522K`（空闲 `16K / 4-Prefill` 合批） | `1.9K–4.1K` (Ph2–6) / `9.0K` (Ph11 `512K`) | **`C=1 522K: 23.7K` · `C=4 128K–256K: 24.1–25.4K` · `C=4 522K: 23.9–24.5K tok/s`** | `DirectChainSink` 跨层零排空 + HC `T_slot=720`，`C=4 522K` TTFT 压至 `~87–89 s`，混合态 `p95=353.3 ms` | [BENCHMARKS](BENCHMARKS.md) |
+| **超长上下文分层 QSA Decode（P3-A）** | `C=1..4 · 522K` / `B=4 @ 1M` / `B=8 @ 512K` (`sub2_mean / 256`) | P2 1-Level `C=4 522K: 404.1`；`B=4 1M: 27.83 ms` | **`C=4 522K DEC_C: 486.6 (+20.4%)` / `DEC_agg: 477.5 (+20.6%)`**；`B=4 1M` **`+51.8%`**、`B=8 512K` **`+35.8%`** | `522K` 并发 Decode 拉平至 `64K` 的 `98.5%`，彻底消除 `s1r` 12-pass HBM 悬崖；`<=64K` 100% 1-Level 无损 | [PHASE13](PHASE13_512K_C4_PLAN.md) |
+| **L1/L2 前缀缓存加速（P1 + P3-A Option B）** | `512K` 多轮 / `C=4 × ~500K` 共享前缀（`50%` RAM） | 冷启 `22.6 s` / `C=4 ~112 s` | `512K C=1` **`0.339 s (63×)`** · `500K L1` **`0.984 s (23.5×)`** · `512K C=4 DEC_C` **`460.5 (+20.0%)`** | Option B 在片重建摘要（`0` 额外 L2 RAM/PDMA），强制 L2 与 L1 **`100%` 逐比特一致** | [PHASE13](PHASE13_512K_C4_PLAN.md) |
+| **单卡 KV 容量与全量回归** | `max_model_len=1,048,576`, `MAX_NUM_SEQS=12`, Vision+MTP=2 | Legacy 仅 `1.42M`（装不下 `4×512K`） | 统一 FP8 主 KV **`4,142,438 tok` (`3.95× 1M / 7.90× 512K`)**（稳态余 `4.75 GiB` HBM） | **`112/112`** 核 `0-LUT` · **`355/355`** 单测 PASS · 22 点 **`162/162`** 埋针 & 10 轮 **`61/61`** 满分 · `max_rep=0.000` | [BENCHMARKS](BENCHMARKS.md) |
 
 ---
 

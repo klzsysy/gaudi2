@@ -1,14 +1,14 @@
 # `Qwen/Qwen4-35B-A3B` 单卡 Intel Gaudi2 实机基准档案
 
-更新于 2026-12-25（Asia/Shanghai）· 现行已验收版本：**`vllm-gaudi@ebdc32f`** / Docker **`docker.io/klzsysy/vllm-gaudi:gaudi2-1.24.2-qwen4`**（ID `c7fd87be4dac`，体积 `6.78 GB`，public digest `sha256:a5d9daee8e30df19dd141d77b01dab18e24bc0fc490d50ff2336c18c6b1c1c5a`，基于 P1 `0ebe0a1` / `acbcf4e36f81`，状态：`accepted_committed`）。
+更新于 2026-12-26（Asia/Shanghai）· 最新实机验收代码版本：**`vllm-gaudi@ba498af`**（Phase 13 P3-A 2 级子块均值 QSA Decode 索引器，本地提交实机验收通过，**待构建 Docker 发布**）；最新已发布容器镜像仍为 Phase 13 P2 **`vllm-gaudi@ebdc32f`** / Docker **`docker.io/klzsysy/vllm-gaudi:gaudi2-1.24.2-qwen4`**（ID `c7fd87be4dac`，体积 `6.78 GB`，public digest `sha256:a5d9daee8e30df19dd141d77b01dab18e24bc0fc490d50ff2336c18c6b1c1c5a`，基于 P1 `0ebe0a1` / `acbcf4e36f81`）。
 
-本档案聚焦**现行 SOTA 全维度基准（含 Phase 13 P0+P1+P2 统一 FP8 KV、L1/L2 PMMU 零拷贝前缀缓存与 Decode 感知动态空闲 `16K / 4-Prefill` 合批 + 链式零排空）、Phase 1–13 P2 关键演进账本、Prefill Roofline MFU 审计与 `GaudiInfer` 结构对账，以及支撑核心工程决策的标定 A/B 数据**；Phase 13 完整矩阵详见 [PHASE13_512K_C4_PLAN.md](PHASE13_512K_C4_PLAN.md)，运行环境与配置明细见 [ENVIRONMENT.md](ENVIRONMENT.md)，各阶段经验沉淀见 [optimization/](optimization/RUNTIME_AND_SCHEDULING.md)。
+本档案聚焦**现行 SOTA 全维度基准（含 Phase 13 P0+P1+P2+P3-A 统一 FP8 KV、L1/L2 PMMU 零拷贝前缀缓存、Decode 感知动态空闲 `16K / 4-Prefill` 合批 + 链式零排空与 2 级子块均值 QSA Decode 索引器）、Phase 1–13 P3-A 关键演进账本、Prefill Roofline MFU 审计与 `GaudiInfer` 结构对账，以及支撑核心工程决策的标定 A/B 数据**；Phase 13 完整矩阵详见 [PHASE13_512K_C4_PLAN.md](PHASE13_512K_C4_PLAN.md)，运行环境与配置明细见 [ENVIRONMENT.md](ENVIRONMENT.md)，各阶段经验沉淀见 [optimization/](optimization/RUNTIME_AND_SCHEDULING.md)。
 
 ---
 
-## 1. 现行线上 SOTA 全维度实机基准（Phase 12 Direct 三引擎 + Phase 13 P0/P1/P2）
+## 1. 现行 SOTA 全维度实机基准（Phase 12 Direct 三引擎 + Phase 13 P0/P1/P2/P3-A）
 
-> 测试环境：单卡 HL-225（`98,304 MiB` HBM2E），Habana `1.24.2-481`，`Qwen4-35B-A3B-Gaudi2-FP8`（内置官方 1L MTP `K=2`，保留 27L Vision），`MAX_MODEL_LEN=1048576`、`MAX_NUM_SEQS=12`（含原生 `B=3` 分桶）、`GPU_MEMORY_UTILIZATION=0.94`、`MAX_NUM_BATCHED_TOKENS=16384`（无活跃 Decode 动态 `16K / 4-Prefill` Lockstep 合批，有活跃 Decode 即时回落 `8K / 1-Prefill / INTERVAL=4`）、Direct 三引擎（`106` 核 0-LUT + 48 MiB SRAM + `DirectChainSink` + HC `T_slot=720`）+ 2 MiB THP PLE + 统一原生逐块 FP8 主 KV + L1/L2 PMMU 零拷贝稀疏前缀缓存（`VLLM_QWEN4_PREFIX_L2_THP=0` 防宿主机 THP 紧缩）。
+> 测试环境：单卡 HL-225（`98,304 MiB` HBM2E），Habana `1.24.2-481`，`Qwen4-35B-A3B-Gaudi2-FP8`（内置官方 1L MTP `K=2`，保留 27L Vision），`MAX_MODEL_LEN=1048576`、`MAX_NUM_SEQS=12`（含原生 `B=3` 分桶）、`GPU_MEMORY_UTILIZATION=0.94`、`MAX_NUM_BATCHED_TOKENS=16384`（无活跃 Decode 动态 `16K / 4-Prefill` Lockstep 合批，有活跃 Decode 即时回落 `8K / 1-Prefill / INTERVAL=4`）、Direct 三引擎（`112` 核 0-LUT + 48 MiB SRAM + `DirectChainSink` + HC `T_slot=720` + 2 级 `sub2_mean B=256` QSA Decode 索引器 `>64K` 生效）+ 2 MiB THP PLE + 统一原生逐块 FP8 主 KV + L1/L2 PMMU 零拷贝稀疏前缀缓存（`VLLM_QWEN4_PREFIX_L2_THP=0` 防宿主机 THP 紧缩）。
 
 ### 1.1 显存与内存画像演进（单卡 96 GiB HBM + 94 GiB Host RAM）
 
@@ -18,7 +18,8 @@
 | Phase 4.5–11 Selective FP8 + HBM PLE (1M) | `56.16 GiB` *(含 19.1G PLE)* | `31.35 GiB` *(Ph11 含 5G 影子)* | `1,058,833` (`1.01× 1M`) | `88–94 GiB` | `6.9–7.4 GiB` | `55–95 s` |
 | Phase 12 容器 Direct + THP PLE + `1M` 影子池 (`2142258`) | `37.09 GiB` *(含 0.85G MTP; PLE 0 HBM)* | `30.08 GiB` 主 KV + `10.0 GiB` 影子 + `1.45 GiB` QSA + `4.0 GiB` Direct | `1,417,857 tokens` (`1.35× 1M`) | `88.7 GiB` *(预热后 90.9G)* | `~25 GiB` *(含 19.1G THP PLE)* | 容器 `81 s` *(Direct `180 ms` + 预热 `47.2 s`)* |
 | Phase 13 P0+P1 Direct-Native 统一 FP8 KV + L1/L2 PMMU 前缀缓存 (`0ebe0a1`) | `~35.5 GiB` *(静态稠密去重，净回收 `1.57 GiB`；保留 27L Vision)* | 统一 FP8 主 KV + `178.75 MiB` Path-1 BF16 尾环池 + `1.016 GiB` L1 稀疏检查点池 + `1.47 GiB` Direct（删 `10 GiB` 影子池） | `4,255,189 tokens` (`4.06× 1M`, `8K` 模式；关前缀池 `4.34M–4.57M`) | `91.3 GiB` *(稳态 `93.5 / 96 GiB`，余 `4.71 GiB`)* | `~25 GiB` 基础 + `50%` L2 PMMU 池 | 8 桶轻预热首单命中 `0.1167 s` |
-| **⭐ 现行 Phase 13 P2 动态空闲 `16K / 4-Prefill` 合批 + 链式零排空 (`ebdc32f`)** | **`~35.5 GiB`** *(同 P0+P1，保留 27L Vision)* | 同上 + `T=16,384` Prefill scratch（`+0.93 GiB`）+ `VLLM_QWEN4_PREFIX_L2_THP=0`（`MADV_NOHUGEPAGE` 防 THP 紧缩） | **`4,164,988 tokens` (`3.97× 1M` / `7.94× 512K`)** *(回退 `8K` 即 `4.26M`)* | **`91.3 GiB`** *(全矩阵稳态 `93.5 / 96 GiB`，余 `4.69 GiB`，**`+0 MiB` 漂移**)* | `~25 GiB` 基础 + `50%` L2 PMMU（稳态 `save_ms 241.8 ms`） | 首单命中 **`0.1132 s`**，Direct `~16–19 ms` |
+| Phase 13 P2 动态空闲 `16K / 4-Prefill` 合批 + 链式零排空 (`ebdc32f` / Docker `c7fd87be4dac`) | `~35.5 GiB` *(同 P0+P1，保留 27L Vision)* | 同上 + `T=16,384` Prefill scratch（`+0.93 GiB`）+ `VLLM_QWEN4_PREFIX_L2_THP=0`（`MADV_NOHUGEPAGE` 防 THP 紧缩） | `4,164,988 tokens` (`3.97× 1M` / `7.94× 512K`) *(回退 `8K` 即 `4.26M`)* | `91.3 GiB` *(全矩阵稳态 `93.5 / 96 GiB`，余 `4.69 GiB`，`+0 MiB` 漂移)* | `~25 GiB` 基础 + `50%` L2 PMMU（稳态 `save_ms 241.8 ms`） | 首单命中 `0.1132 s`，Direct `~16–19 ms` |
+| **⭐ 最新实机验收 Phase 13 P3-A 2 级子块均值 QSA Decode 索引 (`ba498af`，待容器发布)** | **`~35.5 GiB`** *(同 P2，保留 27L Vision)* | 同 P2 + **`+175 MiB`** 11 层 BF16 `_comp_summary_cache` (`sub2_mean`)，4 阶段 SRAM 复用 `sm_.s_qsa_v[0]`，`0` 新 MME shape | **`4,142,438 tokens` (`3.95× 1M` / `7.90× 512K`)** *(关 P3-A 即 `4.165M`)* | **稳态 `93,435 / 98,304 MiB`** *(余 `4.75 GiB`，22 点矩阵 **`+0 MiB` 漂移**)* | 同 P2（Option B 重建 **`0` 额外 L2 RAM / PDMA 字节**） | 同 P2；500K L1 命中含 Option B 重建 `load_ms=10.1 ms` |
 
 ### 1.2 纯 Decode 并发扩展性（512 tok 输出，Greedy & Non-Greedy，Host 提交 `0.13–0.31 ms` / `sync=0`）
 
@@ -43,8 +44,8 @@
 | **`C=4 · 64K`** (`out=512`) | — | **`20,364`** / **`153.2 tok/s`** (`2.51..11.41 s`) | `maxGap = 385 ms`，`not warmed-up = 0` |
 
 ### 1.4 精度、稳定性与自动化回归摘要
-- **数值与长文召回**：Direct GDN 全尾块数值校验 **`54/54 PASS`**（`mean_err=1e-5, max_err≤3.1e-4`）；3-Needle NIAH（变化底稿，`88K / 175K / 356K` 含 8 组历史失败尾块）**`9/9` 精确命中**；线上单针 535K / 711K NIAH `100%` 命中；Phase 13 多轮长文门禁（`S1-128K` + `S2-512K`）**`61/61 (100%)`**，P1 全矩阵 **`545/545 (100%)`** 埋针命中、`max_rep=0.0000`。
-- **功能与回归**：Thinking OFF/ON、Tool Call (`0.25 s`)、Vision、`/v1/responses`、SIGPIPE 断连恢复、CORS 全绿；Qwen4 HPU+CPU 单测 **`347+ PASS`**（全部 **`106`** 枚 TPC-C 内核 **`0-LUT`**）+ `llm-api-benchmark` **`27/27 PASS`** + P2 多轮/RAG/混合态 **`126/126`** 埋针 & `max_rep12=0.0000` + **Docker 容器（`c7fd87be4dac`，Python 3.12）实机 `10/10 PASS`**（`4,164,988 tok` KV、`C=4 4K DEC_C=553.0`、`C=2 32K DEC_C=358.6`）；压测后日志 `ERROR=0 / Preemption=0 / FusedGreedy miss=0 / not warmed-up=0 / Synapse fallback=0`，HBM 零漂移。
+- **数值与长文召回**：Direct GDN 全尾块数值校验 **`54/54 PASS`**（`mean_err=1e-5, max_err≤3.1e-4`）；3-Needle NIAH（变化底稿，`88K / 175K / 356K` 含 8 组历史失败尾块）**`9/9` 精确命中**；线上单针 535K / 711K NIAH `100%` 命中；Phase 13 P3-A（`sub2_mean B=256`）10 轮长文门禁（`S1-128K` + `S2-512K`）**`61/61 (100.0%)`**（`zero_ch=0, nan_ch=0`），22 点 `:8000` 冷矩阵 **`162/162 (100%)`** 埋针命中、**`max_rep=0.000`**、MTP 平均接受长度 `2.42 (70.9%)`；500K L1 / 强制 L2 前缀缓存 E2E 逐比特一致（`exact_match_vs_L1=True`，`C=4 × ~500K` `12/12` & `4/4` 逐比特一致）。
+- **功能与回归**：Thinking OFF/ON（`391`）、Tool Call（`get_weather`）、Vision（`2.44 s`）、`/v1/responses`、SIGPIPE 断连恢复、CORS 全绿；Qwen4 HPU+CPU 单测 **`355/355 PASS`**（全部 **`112/112`** 枚 `.o` 内核经 `tpc-llvm-objdump -d` 核验 **`0-LUT`**）+ `llm-api-benchmark` **`27/27 PASS`** + P2 Docker 容器（`c7fd87be4dac`，最新已发布镜像，Python 3.12）实机 **`10/10 PASS`**（P3-A 待构建容器发布）；压测后日志 `ERROR=0 / Preemption=0 / FusedGreedy miss=0 / not warmed-up=0 / fallback=0`，HBM **`+0 MiB`** 零漂移。
 
 ### 1.5 Phase 13 P0+P1 核心实测亮点（`4K..522K × C=1..4` 单卡独占全矩阵，详表见 [PHASE13_512K_C4_PLAN.md](PHASE13_512K_C4_PLAN.md)）
 
@@ -76,9 +77,34 @@
   - **混合态活跃 Decode 保护**：`2×4K` 稳态生成期间注入 `2×128K` 冷 Prefill，两条 Decode 流全程 **`p95 = 377.8 ms`**（稳态峰 `393–412 ms`，零 `16K` `600–800 ms` 毛刺），证实即时回落 `8K / 1-Prefill / INTERVAL=4`；
   - **Docker 容器实机全链路验收（`c7fd87be4dac` / `6.78 GB`，Ubuntu 24.04 Python 3.12）**：**`10/10 PASS`**（单卡主 KV `4,164,988 tok`、`C=4 4K DEC_C = 553.0 tok/s`、`C=2 32K DEC_C = 358.6 tok/s`、`ERROR=0 / not warmed-up=0`）。
 
+### 1.7 Phase 13 P3-A 核心基准对照（2 级 `sub2_mean B=256` QSA Decode 索引器 vs P2 1-Level，详表见 [PHASE13_512K_C4_PLAN.md](PHASE13_512K_C4_PLAN.md) §9）
+
+#### (1) 40L 真实硅片 Decode 微剖面（`P2 1-Level` vs `sub4 B=384` vs `sub2 B=256`）
+
+| 并发 × `V` @ 上下文 | P2 1-Level (`QSA10`) | `sub4_mean B=384` | **`sub2_mean B=256` (`QSA10`)** | **`sub2` 相对 P2 提速** |
+|---|---:|---:|---:|---:|
+| `B=1 V=3 @ 256K / 512K / 1M` | `9.30 / 9.88 / 11.09 ms` | — | **`9.22 / 9.32 / 9.66 ms`** | **`+14.8% @ 1M`** |
+| `B=2 V=3 @ 256K / 512K / 1M` | `12.37 / 13.56 / 15.97 ms` | — | **`11.94 / 12.26 / 12.79 ms`** | **`+24.9% @ 1M`** |
+| `B=3 V=3 @ 256K / 512K / 1M` | `15.14 / 16.96 / 20.48 ms` | — | **`14.17 / 14.58 / 15.40 ms`** | **`+33.0% @ 1M`** |
+| **`B=4 V=3 @ 256K / 512K / 1M`** | `17.80 / 20.18 / 27.83 ms` (`4.72 / 7.11 / 14.76`) | `17.26 / 18.13 / 20.10 ms` | **`16.68 / 17.19 / 18.33 ms`** (`3.48 / 3.99 / 5.13`) | **`+6.7% / +17.4% / +51.8%`** |
+| **`B=4 V=4 @ 512K / 1M`** | `24.79 / 35.24 ms` | — | **`20.20 / 21.60 ms`** | **`+22.7% / +63.1%`** |
+| **`B=8 V=3 @ 256K / 512K`** | `27.42 / 35.00 ms` (`8.27 / 15.90`) | — | **`24.66 / 25.77 ms`** (`5.40 / 6.51`) | **`+11.2% / +35.8%`** |
+
+#### (2) `:8000` 22 点冷矩阵、多轮共享前缀、500K L1/L2 与混合态保护（Card 0 独占，vs P2）
+
+| 场景（`P3-A sub2_mean B=256` vs `P2 1-Level`） | P2 基线 | **P3-A 实测 (`ba498af`)** | **变化 / 门禁结论** |
+|---|---:|---:|---|
+| 冷矩阵 `C=1 522K` *(热态 / 首跑)* `DEC_C` | `199.3` *(179.1)* | **`215.0`** *(首跑 `195.3`)* · PF `23,701` | **`+7.9%`** *(首跑 `+9.0%`)* |
+| 冷矩阵 `C=2 522K` `DEC_C` / `DEC_agg` | `280.6` / `276.2` | **`319.2`** / **`313.6`** (`6/6` 埋针) | **`+13.8%` / `+13.5%`** |
+| 冷矩阵 `C=3 256K / 522K` `DEC_C` (`522K DEC_agg`) | `363.2` / `340.7` (`332.3`) | **`387.7`** / **`387.0`** (**`370.3`**) | **`+6.7%` / `+13.6%`** (**`+11.4%`**) |
+| **`C=4 522K` 冷矩阵 (`4/4 [2093K]`)** `DEC_C` / `DEC_agg` | `404.1` / `395.9` | **`486.6`** *(热复跑 `471.2`)* / **`477.5`** · PF `23,885 (-2.5%)` | **`+20.4%` (`+16.6%`) / `+20.6%`**；22 点合计 `162/162 (100%)`、`max_rep=0.000` |
+| 多轮共享前缀 `MT 256K / 512K · C=4` `DEC_C` | `424.2` / `383.7` | **`482.5`** / **`460.5`**（`MT 512K C=1`: `0.339s [63.0×]`, `205.7 [+4.9%]`） | **`+13.7%` / `+20.0%`**（`64K/256K 15/15`；512K 合成后缀安全拒答 `9/12` 与 P2 1-Level 一致） |
+| 500K L1 + 强制 L2 前缀缓存 E2E（含 Option B 重建） | — | L1 **`0.984 s (23.5×)`** (`load_ms=10.1 ms`) · 强制 L2 `1.384 s` · `C=4×~500K` `3.92/3.93 s` | `exact_match_vs_L1=True`、`12/12` & `4/4` 逐比特一致、`0` 额外 L2 字节 |
+| 混合态 `2×4K Decode + 2×128K Prefill` | `p95 377.8 ms` | **`p95 = 353.3 / 355.0 ms`**，`maxGap = 416.6 ms` | `6/6`、`rep=0.0000` · 保持低抖动保护 |
+
 ---
 
-## 2. Phase 1 → Phase 13 P2 端到端性能演进账本
+## 2. Phase 1 → Phase 13 P3-A 端到端性能演进账本
 
 | 阶段 | 核心架构跃迁 | BS=1 Decode (`tok/s`) | 高并发 Decode (`tok/s`) | 长文 Prefill (`tok/s`) | 相对 Ph1 倍率 |
 |---|---|---:|---:|---:|---:|
@@ -92,7 +118,8 @@
 | **Phase 12 S0 (`346c373`)** | 27 核 TPC（转置 2 TB/s MoE + 0-LUT BF16 GDN）+ `tilemax` | `202–281.5` *(Copy)* | **`BS=12: 700.3`** (`NG 659.5`) | `32K–262K: 15.3K–16.4K` | `393×` (agg) |
 | Phase 12 Direct (`2142258`) | 64 核 Direct 三引擎 + 48 MiB SRAM + THP PLE + `IV=4` + `1M` 影子池 | `260.4` (`NG 212–241`) | `BS=12: 787.8–838` (`NG 758`) | `32K–512K: 22.6K–23.7K` | `471×` (agg) |
 | Phase 13 P0+P1 (`0ebe0a1`) | 统一 FP8 主 KV (`4.26M tok`) + Direct-Native 去重 + L1/L2 PMMU 零拷贝稀疏前缀缓存 + 原生 `B=3` + 8 桶轻预热 | `260.4` *(522K `202.9` `+10.7%`)* | `C=4 522K: 408.7` *(真 `4/4 [2093K]`)* · `BS=12: 788–838` | 冷 `22.2K–23.1K` · 512K 多轮 `0.336s (69.5×)` · L2 `236.5ms` | `471×` / 前缀 `69.5×` |
-| **🏆 Phase 13 P2 (`ebdc32f`)** | **Decode 感知动态空闲 `16K / 4-Prefill` Lockstep 合批 + `DirectChainSink` 跨层零排空 + HC `T_slot=720` + `L2_THP=0` 防 THP 紧缩与非阻塞异步背压** | **`260.4`** *(522K `199.3` / 128K `220.0`)* | **`C=4 522K: DEC_C 404.1 / DEC_agg 395.9 (+381%)`** · `BS=12: 788–838` | **冷 `22.5K–25.4K` (`C=4 522K 24.5K +27.5%`) · 512K 多轮 `0.333s (67.8×)` · 混合 `p95=377.8ms`** | **`471×` / 冷并发 `+27.5%` / 前缀 `67.8×`** |
+| Phase 13 P2 (`ebdc32f` / Docker `c7fd87be4dac`) | Decode 感知动态空闲 `16K / 4-Prefill` Lockstep 合批 + `DirectChainSink` 跨层零排空 + HC `T_slot=720` + `L2_THP=0` 防 THP 紧缩与非阻塞异步背压 | `260.4` *(522K `199.3` / 128K `220.0`)* | `C=4 522K: DEC_C 404.1 / DEC_agg 395.9 (+381%)` · `BS=12: 788–838` | 冷 `22.5K–25.4K` (`C=4 522K 24.5K +27.5%`) · 512K 多轮 `0.333s (67.8×)` · 混合 `p95=377.8ms` | `471×` / 冷并发 `+27.5%` / 前缀 `67.8×` |
+| **🏆 Phase 13 P3-A (`ba498af`, 待容器发布)** | **Decode 2 级子块均值 QSA 索引器（`sub2_mean B=256`, `≤64K` 1 级逐比特一致）+ `+175 MiB` BF16 摘要表 + 4 阶段 0-LUT SRAM 驻留流水线（`112` 核 0-LUT）+ 三路闭环（含 Option B `0` 额外 L2 字节）** | **`260.4`** *(522K `215.0` `+7.9%` / 128K `220.6`)* | **`C=4 522K: DEC_C 486.6 (+20.4%，热复跑 471.2 +16.6%) / DEC_agg 477.5 (+20.6%)`** · **40L 1M `B=4 V=3/V=4 +51.8%/+63.1%`**, **`B=8 512K +35.8%`** | **冷 `22.9K–25.2K` (`C=4 522K 23.9K`) · 512K 多轮 `0.339s (63.0×)` (`C=4 DEC_C 460.5 +20.0%`) · 混合 `p95=353.3–355.0ms`** | **`471×` / 512K–1M 并发 Decode `+20.4%..+63.1%`** |
 
 ---
 
